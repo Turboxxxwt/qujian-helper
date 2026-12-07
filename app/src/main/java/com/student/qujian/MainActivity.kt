@@ -18,6 +18,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
@@ -49,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -193,31 +195,38 @@ private fun AppContent() {
         }
     }
 
+    // 导航方向：由 transitionSpec 在每次切换时写入，供 content 判断页面层级。
+    // 前进时新页在上层；返回时当前页（退出页）在上层，才能让底层视差滑入可见。
+    var navigatingForward by remember { mutableStateOf(true) }
+
     Box(Modifier.fillMaxSize()) {
         // 主界面作为底层，开屏淡出后自然露出
         AnimatedContent(
             targetState = screen,
             transitionSpec = {
-                // iOS 导航转场：两侧同步移动、无回弹、带视差。
-                // 旧实现让一侧 tween(0) 瞬间跳变 + 另一侧 bouncy 回弹，返回时会卡顿/抖动。
-                val forward = targetState.ordinal > initialState.ordinal
+                // iOS 导航转场 + 视差：
+                // 前进 — 新页整屏右滑入（上层），旧页向左视差（下层）
+                // 返回 — 当前页整屏右滑出（上层），父页从左视差滑入（下层）
+                navigatingForward = targetState.ordinal > initialState.ordinal
                 val spec = if (reduce) {
                     tween<IntOffset>(durationMillis = 0)
                 } else {
-                    tween<IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
+                    tween<IntOffset>(durationMillis = 420, easing = FastOutSlowInEasing)
                 }
-                if (forward) {
-                    // 进入：新页从右侧整屏滑入，旧页向左轻微视差退出
+                if (navigatingForward) {
                     (slideInHorizontally(animationSpec = spec) { it }) togetherWith
-                        (slideOutHorizontally(animationSpec = spec) { -it / 4 })
+                        (slideOutHorizontally(animationSpec = spec) { -it / 3 })
                 } else {
-                    // 返回：新页（主界面）从左侧视差滑入，旧页向右整屏退出
-                    (slideInHorizontally(animationSpec = spec) { -it / 4 }) togetherWith
+                    (slideInHorizontally(animationSpec = spec) { -it / 3 }) togetherWith
                         (slideOutHorizontally(animationSpec = spec) { it })
                 }
             },
             label = "screen"
         ) { target ->
+            // 退出页提到上层：前进时进入页在上、返回时退出页在上，视差才不会互相遮挡
+            val isEntering = this.transition.targetState != EnterExitState.PostExit
+            val onTop = if (navigatingForward) isEntering else !isEntering
+            Box(Modifier.zIndex(if (onTop) 1f else 0f)) {
             when (target) {
                 Screen.Home -> HomeScreen(
                     onSettings = { screen = Screen.Settings },
@@ -244,6 +253,7 @@ private fun AppContent() {
                 Screen.Legal -> LegalScreen(doc = legalDoc, onBack = { screen = Screen.About })
                 Screen.ReleaseNotes -> ReleaseNotesScreen(onBack = { screen = Screen.Settings })
                 Screen.PickupLog -> PickupLogScreen(onBack = { screen = Screen.Settings })
+            }
             }
         }
 

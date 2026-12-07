@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.BatterySaver
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
@@ -248,13 +247,7 @@ fun SourceSettingsScreen(onBack: () -> Unit, onSmsLibrary: () -> Unit) {
                 IosRow(
                     title = "通知读取",
                     leading = { IosLeadingIcon(Icons.Outlined.Notifications) },
-                    trailing = {
-                        if (granted) {
-                            Icon(Icons.Outlined.Check, null, tint = Accent)
-                        } else {
-                            IosChevron()
-                        }
-                    },
+                    trailing = { IosSwitch(granted, null) },
                     onClick = { NotificationHelper.openSettings(context) }
                 )
                 IosDivider()
@@ -301,13 +294,7 @@ fun SourceSettingsScreen(onBack: () -> Unit, onSmsLibrary: () -> Unit) {
                 IosRow(
                     title = "电池优化白名单",
                     leading = { IosLeadingIcon(Icons.Outlined.BatterySaver) },
-                    trailing = {
-                        if (batteryIgnored) {
-                            Icon(Icons.Outlined.Check, null, tint = Accent)
-                        } else {
-                            Text("建议加入", fontSize = 14.sp, color = Accent)
-                        }
-                    },
+                    trailing = { IosSwitch(batteryIgnored, null) },
                     onClick = { GuardHelper.requestIgnoreBatteryOptimizations(context) }
                 )
             }

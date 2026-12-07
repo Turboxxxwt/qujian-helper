@@ -129,7 +129,9 @@ object PickupStore {
             rawText = rawText,
             timestamp = now,
             isIdentityCode = result.isIdentityCode,
-            wasPickedBefore = hasPickedBefore(result.code)
+            wasPickedBefore = hasPickedBefore(result.code),
+            expressCompany = result.expressCompany,
+            trackingNumber = result.trackingNumber
         )
         _pickups.value = listOf(item) + _pickups.value
         persist()
@@ -159,7 +161,9 @@ object PickupStore {
             slot = item.slot,
             rawText = item.rawText,
             pickedAt = System.currentTimeMillis(),
-            receivedAt = item.timestamp
+            receivedAt = item.timestamp,
+            expressCompany = item.expressCompany,
+            trackingNumber = item.trackingNumber
         )
         _logs.value = listOf(log) + _logs.value
         persistLogs()

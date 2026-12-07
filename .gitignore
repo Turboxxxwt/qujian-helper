@@ -1,6 +1,9 @@
 # 本地环境配置（含本机 SDK 路径，不应提交）
 local.properties
 
+# APK 由 GitHub Release 统一分发，仓库不保留安装包
+*.apk
+
 # Gradle / Kotlin 构建缓存与产物
 .gradle/
 .kotlin/
@@ -18,7 +21,10 @@ app/build/
 .DS_Store
 Thumbs.db
 
-# Node / Remotion 视频工程：依赖与缓存不入库（体积巨大）
+# 视频工程整体不入库：宣传片仅本地交付，GitHub 只保留 App 源码
+video/
+
+# Node / Remotion 依赖与缓存不入库
 node_modules/
 .remotion/
 

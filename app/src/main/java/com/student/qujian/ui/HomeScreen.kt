@@ -71,9 +71,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -99,6 +102,7 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
     var granted by remember { mutableStateOf(NotificationHelper.isGranted(context)) }
     var showImportSms by remember { mutableStateOf(false) }
     var recognizing by remember { mutableStateOf(false) }
+    var recognizeProgress by remember { mutableStateOf("") }
     var showScanDays by remember { mutableStateOf(false) }
     var showScanDate by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
@@ -161,28 +165,36 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
         }
     }
 
-    // 相册选图 → 本地 OCR → 批量解析入库
+    // 相册多选图片 → 逐张本地 OCR → 汇总解析入库（多图间相同取件码由 add 的 5 分钟去重兜底）
     val pickImage = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         recognizing = true
+        recognizeProgress = "正在识别 1/${uris.size} 张"
         scope.launch(Dispatchers.IO) {
-            val results = try {
-                ImageRecognizer.recognizePickups(context, uri)
-            } catch (e: Exception) {
-                emptyList()
-            }
             var added = 0
             var duplicated = 0
             var rePicked = 0
-            for (result in results) {
-                if (PickupStore.hasPickedBefore(result.code)) rePicked++
-                if (PickupStore.add(result, result.code)) added++ else duplicated++
+            var recognizedImages = 0
+            uris.forEachIndexed { index, uri ->
+                withContext(Dispatchers.Main) {
+                    recognizeProgress = "正在识别 ${index + 1}/${uris.size} 张"
+                }
+                val results = try {
+                    ImageRecognizer.recognizePickups(context, uri)
+                } catch (e: Exception) {
+                    emptyList()
+                }
+                if (results.isNotEmpty()) recognizedImages++
+                for (result in results) {
+                    if (PickupStore.hasPickedBefore(result.code)) rePicked++
+                    if (PickupStore.add(result, result.code)) added++ else duplicated++
+                }
             }
             val base = when {
                 added > 0 && duplicated > 0 -> "已识别导入 $added 条，跳过重复 $duplicated 条"
-                added > 0 -> "已识别导入 $added 条取件码"
+                added > 0 -> "已识别导入 $added 条取件码（$recognizedImages/${uris.size} 张有码）"
                 duplicated > 0 -> "重复，未导入"
                 else -> "未识别到取件码"
             }
@@ -403,7 +415,7 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
         }
     )
 
-    if (recognizing) RecognizingDialog()
+    if (recognizing) RecognizingDialog(progress = recognizeProgress)
     if (showScanDays) ScanDaysDialog(
         onDismiss = { showScanDays = false },
         onScan = { runScan(it) },
@@ -540,9 +552,9 @@ private fun ScanningDialog() {
     }
 }
 
-/** 图片识别中的轻量遮罩：iOS 风格居中卡片 + 转圈 */
+/** 图片识别中的轻量遮罩：iOS 风格居中卡片 + 转圈 + 多选进度 */
 @Composable
-private fun RecognizingDialog() {
+private fun RecognizingDialog(progress: String = "") {
     Dialog(onDismissRequest = {}) {
         Column(
             Modifier
@@ -554,7 +566,7 @@ private fun RecognizingDialog() {
             CircularProgressIndicator(color = Accent, strokeWidth = 3.dp)
             Spacer(Modifier.height(16.dp))
             Text(
-                "正在识别取件码",
+                if (progress.isNotBlank()) progress else "正在识别取件码",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
@@ -681,6 +693,7 @@ private fun DismissiblePickupRow(item: Pickup, onDone: () -> Unit, onCopy: (Stri
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PickupRow(item: Pickup, onDone: () -> Unit, onCopy: (String) -> Unit) {
+    // 快递公司默认显示在取件码后面；识别到的快递单号暂不展示
     Row(
         Modifier
             .fillMaxWidth()
@@ -700,7 +713,14 @@ private fun PickupRow(item: Pickup, onDone: () -> Unit, onCopy: (String) -> Unit
                 )
         ) {
             Text(
-                item.code,
+                buildAnnotatedString {
+                    append(item.code)
+                    item.expressCompany?.takeIf { it.isNotBlank() }?.let { company ->
+                        withStyle(SpanStyle(fontSize = 13.sp, color = Subtle, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)) {
+                            append("  $company")
+                        }
+                    }
+                },
                 fontFamily = FontFamily.Monospace,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Medium,

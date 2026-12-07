@@ -24,7 +24,9 @@ object CodeParser {
         val slot: String?,    // 三级：柜号/层位
         val platform: Platform?,
         val isIdentityCode: Boolean,
-        val confidence: Int // 0-100，越高越可信
+        val confidence: Int, // 0-100，越高越可信
+        val expressCompany: String? = null, // 快递公司（中通/圆通/顺丰等）
+        val trackingNumber: String? = null  // 快递单号（物流运单号）
     )
 
     /** 取件码候选字符集：字母、数字、短横线，长度 3-16 */
@@ -120,6 +122,96 @@ object CodeParser {
         }
     }
 
+    /**
+     * 快递公司识别：按全称优先、简称兜底，避免「中通」先于「中通快递」命中导致截断。
+     * 返回的统一为简称展示（如「中通快递」→「中通」），便于界面一行显示。
+     */
+    private val expressCompanies: List<Pair<Regex, String>> = listOf(
+        Regex("顺丰速运|顺丰快递|SF[ -]?Express") to "顺丰",
+        Regex("京东物流|京东快递|京东商城") to "京东",
+        Regex("中通快递|中通速递|中通") to "中通",
+        Regex("圆通速递|圆通快递|圆通") to "圆通",
+        Regex("韵达快递|韵达速递|韵达") to "韵达",
+        Regex("申通快递|申通速递|申通") to "申通",
+        Regex("极兔速递|极兔快递|极兔") to "极兔",
+        Regex("百世汇通|百世快递|百世") to "百世",
+        Regex("德邦快递|德邦物流|德邦") to "德邦",
+        Regex("EMS|中国邮政|邮政快递|邮政") to "邮政",
+        Regex("菜鸟驿站|菜鸟裹裹|菜鸟") to "菜鸟",
+        Regex("丰巢") to "丰巢",
+        Regex("近邻宝") to "近邻宝",
+        Regex("天天快递|天天") to "天天",
+        Regex("宅急送") to "宅急送",
+        Regex("跨越速运|跨越") to "跨越",
+        Regex("安能物流|安能") to "安能"
+    )
+
+    /** 取件点类（非真正快递公司），仅在文本里没有真快递公司时兜底展示 */
+    private val pickupPointLabels = setOf("菜鸟", "丰巢", "近邻宝")
+
+    /**
+     * 从文本中提取快递公司简称。
+     *
+     * 快递公司几乎总出现在取件码之前，因此只在锚点（码位置）之前的文本里搜索，
+     * 避免图片多码时串到下一条的快递公司；多条码各自以自身位置为锚点。
+     * 真快递公司（中通/圆通/顺丰等）优先于取件点（菜鸟/丰巢/近邻宝），同类取离码最近的一家。
+     */
+    fun extractExpressCompany(text: String, anchor: Int = 0): String? {
+        val scope = if (anchor in 0..text.length) text.substring(0, anchor) else text
+        fun nearest(onlyPickupPoints: Boolean): String? {
+            var bestLabel: String? = null
+            var bestIndex = -1
+            for ((regex, label) in expressCompanies) {
+                if ((label in pickupPointLabels) != onlyPickupPoints) continue
+                for (m in regex.findAll(scope)) {
+                    if (m.range.first > bestIndex) {
+                        bestIndex = m.range.first
+                        bestLabel = label
+                    }
+                }
+            }
+            return bestLabel
+        }
+        return nearest(false) ?: nearest(true)
+    }
+
+    /**
+     * 从文本中提取快递单号（物流运单号）。
+     *
+     * 快递单号通常为 6-24 位、字母数字混合；必须带明确关键词（运单号/快递单号/
+     * 物流单号/单号/编号），避免把手机号、取件码、订单号误当成单号。
+     * 与取件码本身重复时返回 null，避免同一串数字既显示成取件码又显示成单号。
+     */
+    fun extractTrackingNumber(text: String, pickupCode: String, anchor: Int = 0): String? {
+        val keyword = Regex(
+            "(?:快递单号|物流单号|运单号|运单编号|快递编号|包裹单号|单号|物流编号)" +
+                "\\s*[:：]?\\s*#?\\s*([A-Za-z0-9-]{6,24})"
+        )
+        val scope = if (anchor in 0..text.length) text.substring(0, anchor) else text
+        var best: String? = null
+        var bestIndex = -1
+        for (match in keyword.findAll(scope)) {
+            val candidate = match.groupValues[1].trim('-')
+            if (!isTrackingCandidate(candidate, pickupCode)) continue
+            if (match.range.first > bestIndex) {
+                bestIndex = match.range.first
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    /** 单号合法性：6-24 位、非纯取件码、非 11 位手机号、非全零 */
+    private fun isTrackingCandidate(value: String, pickupCode: String): Boolean {
+        if (value.length !in 6..24) return false
+        if (value.equals(pickupCode, ignoreCase = true)) return false
+        if (value.all { it == '0' }) return false
+        if (value.matches(Regex("1\\d{10}"))) return false // 手机号
+        if (value.matches(Regex("\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}"))) return false // 日期
+        if (value.replace("-", "").equals(pickupCode.replace("-", ""), ignoreCase = true)) return false
+        return true
+    }
+
     /** 从文案中提取驿站/柜子名称 */
     private fun extractStation(text: String): String? {
         val patterns = listOf(
@@ -210,12 +302,16 @@ object CodeParser {
         return Triple(area, spot, slot)
     }
 
-    /** 由单条规则匹配构造解析结果，供 parse / parseAll 复用 */
+    /**
+     * 由单条规则匹配构造解析结果，供 parse / parseAll 复用。
+     * @param anchor 取件码在 text 中的位置，用于选取离该码最近的快递公司与单号
+     */
     private fun buildResult(
         code: String,
         text: String,
         packageName: String?,
-        rule: Rule
+        rule: Rule,
+        anchor: Int = 0
     ): Result {
         val (area, spot, slot) = extractAreaSpot(text, code)
         return Result(
@@ -230,7 +326,9 @@ object CodeParser {
                 ?: Platform.fromText(text)
                 ?: Platform.OTHER,
             isIdentityCode = rule.identity,
-            confidence = rule.confidence
+            confidence = rule.confidence,
+            expressCompany = extractExpressCompany(text, anchor),
+            trackingNumber = extractTrackingNumber(text, code, anchor)
         )
     }
 
@@ -252,7 +350,8 @@ object CodeParser {
             val match = rule.regex.find(text) ?: continue
             val code = normalizeCode(match.groupValues[1])
             if (isInvalid(code)) continue
-            val candidate = buildResult(code, text, packageName, rule)
+            val codePos = match.groups[1]?.range?.first ?: match.range.first
+            val candidate = buildResult(code, text, packageName, rule, codePos)
             if (best == null || candidate.confidence > best.confidence) {
                 best = candidate
             }
@@ -274,7 +373,10 @@ object CodeParser {
             for (match in rule.regex.findAll(text)) {
                 val code = normalizeCode(match.groupValues[1])
                 if (isInvalid(code)) continue
-                val candidate = buildResult(code, text, packageName, rule)
+                // 图片里多条取件码时，以该码在原文中的位置为锚点，
+                // 选离它最近的快递公司与单号，避免串到相邻条目
+                val codePos = match.groups[1]?.range?.first ?: match.range.first
+                val candidate = buildResult(code, text, packageName, rule, codePos)
                 val existing = found[candidate.code]
                 if (existing == null || candidate.confidence > existing.confidence) {
                     found[candidate.code] = candidate

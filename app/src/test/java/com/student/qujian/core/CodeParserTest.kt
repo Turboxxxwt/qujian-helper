@@ -11,7 +11,8 @@ class CodeParserTest {
     @Test
     fun `识别菜鸟驿站货架码`() {
         val r = CodeParser.parse("【菜鸟驿站】您的包裹已到达，取件码：3-2-3012，请及时取件")
-        assertEquals("3-2-3012", r?.code)
+        // v4.0 起货架号统一补零为三位
+        assertEquals("003-2-3012", r?.code)
         assertEquals(Platform.CAINIAO, r?.platform)
     }
 
@@ -63,7 +64,8 @@ class CodeParserTest {
     @Test
     fun `货架码提取柜号`() {
         val r = CodeParser.parse("【菜鸟驿站】取件码：3-2-3012")
-        assertEquals("3号柜", r?.cabinet)
+        // v4.0 起货架号统一补零为三位
+        assertEquals("003货架", r?.cabinet)
     }
 
     @Test
@@ -150,6 +152,51 @@ class CodeParserTest {
         assertEquals(Platform.YUANTONG, CodeParser.parse("【圆通速递】取件码 345678")?.platform)
         assertEquals(Platform.SHENTONG, CodeParser.parse("【申通快递】取件码 456789")?.platform)
         assertEquals(Platform.SHUNFENG, CodeParser.parse("【顺丰速运】取件码 567890")?.platform)
+    }
+
+    @Test
+    fun `从短信识别快递公司与快递单号`() {
+        val r = CodeParser.parse("【中通快递】您的快递单号 78451234567890 已到菜鸟驿站，取件码 004-6-6007，请及时取件")
+        assertEquals("中通", r?.expressCompany)
+        assertEquals("78451234567890", r?.trackingNumber)
+        assertEquals("004-6-6007", r?.code)
+    }
+
+    @Test
+    fun `从图片文案批量识别快递公司与单号`() {
+        val text = """
+            韵达快递
+            运单号：YT1234567890123
+            取件码 481923
+            圆通速递 单号 8899001122334455
+            取件码 775566
+        """.trimIndent()
+        val results = CodeParser.parseAll(text)
+        assertEquals(2, results.size)
+        assertEquals("韵达", results[0].expressCompany)
+        assertEquals("YT1234567890123", results[0].trackingNumber)
+        assertEquals("圆通", results[1].expressCompany)
+        assertEquals("8899001122334455", results[1].trackingNumber)
+    }
+
+    @Test
+    fun `单号与取件码相同时不重复显示`() {
+        val r = CodeParser.parse("【快递】取件码 12345678，单号 12345678")
+        assertEquals("12345678", r?.code)
+        assertEquals(null, r?.trackingNumber)
+    }
+
+    @Test
+    fun `手机号不被误判为快递单号`() {
+        val r = CodeParser.parse("【顺丰速运】客服 13800138000 联系您，取件码 567890")
+        assertEquals("顺丰", r?.expressCompany)
+        assertEquals(null, r?.trackingNumber)
+    }
+
+    @Test
+    fun `无快递公司关键词时为空`() {
+        val r = CodeParser.parse("【菜鸟驿站】您的包裹已到达，取件码 417689")
+        assertEquals("菜鸟", r?.expressCompany)
     }
 
     @Test

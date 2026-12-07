@@ -39,10 +39,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -182,6 +185,7 @@ fun PickupLogScreen(onBack: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LogRow(log: PickupLog, onLongClick: () -> Unit) {
+    // 快递公司默认显示在取件码后面；识别到的快递单号暂不展示
     Row(
         Modifier
             .fillMaxWidth()
@@ -199,7 +203,14 @@ private fun LogRow(log: PickupLog, onLongClick: () -> Unit) {
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                log.code,
+                buildAnnotatedString {
+                    append(log.code)
+                    log.expressCompany?.takeIf { it.isNotBlank() }?.let { company ->
+                        withStyle(SpanStyle(fontSize = 12.sp, color = Subtle, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)) {
+                            append("  $company")
+                        }
+                    }
+                },
                 fontFamily = FontFamily.Monospace,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Medium,

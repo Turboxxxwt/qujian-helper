@@ -67,7 +67,9 @@ data class Pickup(
     val timestamp: Long,
     val isIdentityCode: Boolean = false,
     val isRead: Boolean = false,
-    val wasPickedBefore: Boolean = false // 日志中已存在相同取件码（历史取过）
+    val wasPickedBefore: Boolean = false, // 日志中已存在相同取件码（历史取过）
+    val expressCompany: String? = null,   // 快递公司简称（中通/圆通/顺丰等）
+    val trackingNumber: String? = null    // 快递单号（物流运单号）
 ) {
     /** 区域分组键 */
     val areaKey: String get() = area ?: "其他"
@@ -105,7 +107,9 @@ data class PickupLog(
     val slot: String? = null,
     val rawText: String,
     val pickedAt: Long,      // 完成取件的时间
-    val receivedAt: Long = 0 // 取件码最初收到/生成的时间
+    val receivedAt: Long = 0, // 取件码最初收到/生成的时间
+    val expressCompany: String? = null, // 快递公司简称
+    val trackingNumber: String? = null  // 快递单号
 ) {
     val timeLabel: String get() = pickedAt.toTimeLabel()
 }
