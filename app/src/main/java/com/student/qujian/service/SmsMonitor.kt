@@ -10,7 +10,6 @@ import android.provider.Telephony
 import androidx.core.content.ContextCompat
 import com.student.qujian.core.CodeParser
 import com.student.qujian.core.PickupStore
-import com.student.qujian.model.SmsEntry
 
 /**
  * 短信监听兜底：通过 ContentObserver 监听系统短信数据库变化。
@@ -20,9 +19,6 @@ import com.student.qujian.model.SmsEntry
  * 只要 App 进程在（或广播唤醒进程后）就能补上漏掉的取件码短信。
  *
  * 双通道（广播 + 本监控器）都汇入 PickupStore.add，其 5 分钟同码去重保证不会重复。
- *
- * 另：scanRecent / scanBefore 会同时扫描「短信库」中手动加入的短信，
- * 与网页端体验一致；即使没有 READ_SMS 权限，短信库仍可独立扫描。
  */
 object SmsMonitor {
     private var observer: ContentObserver? = null
@@ -63,7 +59,7 @@ object SmsMonitor {
         (PickupStore.pickups.value.map { it.code } + PickupStore.logs.value.map { it.code }).toMutableSet()
 
     /**
-     * 主动读取最近 N 天的短信并解析取件码，同时扫描短信库里同时间段的条目。
+     * 主动读取最近 N 天的短信并解析取件码。
      * 用已存在的取件码集合去重，避免每次启动都把同一批历史短信重复加入。
      * @param days 扫描最近多少天（1 / 3 / 7），默认 3 天
      * @return 本次新增条数
@@ -77,12 +73,11 @@ object SmsMonitor {
                 "${Telephony.Sms.DATE} >= ? AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}"
             added += scanSystem(context, selection, arrayOf(since.toString()), codes)
         }
-        added += scanLibrary({ it.date >= since }, codes)
         return added
     }
 
     /**
-     * 主动读取指定截止时间【之前】的短信并解析取件码，同时扫描短信库。
+     * 主动读取指定截止时间【之前】的短信并解析取件码。
      *
      * 与 scanRecent（最近 N 天）互补：scanRecent 只能扫描最近的短信，
      * 本方法可扫描某个历史日期之前的所有短信，用于补扫被 ROM 拦截、
@@ -100,7 +95,6 @@ object SmsMonitor {
                 "${Telephony.Sms.DATE} < ? AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}"
             added += scanSystem(context, selection, arrayOf(beforeMillis.toString()), codes)
         }
-        added += scanLibrary({ it.date < beforeMillis }, codes)
         return added
     }
 
@@ -142,24 +136,6 @@ object SmsMonitor {
             }
         }
         if (latest > lastSmsTime) lastSmsTime = latest
-        return added
-    }
-
-    /** 扫描手动加入的短信库条目，与系统短信共用同一套去重集合 */
-    private fun scanLibrary(
-        accept: (SmsEntry) -> Boolean,
-        codes: MutableSet<String>
-    ): Int {
-        var added = 0
-        for (entry in PickupStore.smsLibrary.value) {
-            if (!accept(entry)) continue
-            val result = CodeParser.parse(entry.text) ?: continue
-            if (result.code in codes) continue
-            if (PickupStore.add(result, entry.text)) {
-                added++
-                codes.add(result.code)
-            }
-        }
         return added
     }
 

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色模式下的桌面组件配色 -->
+    <color name="widget_bg">#FF1C1C1E</color>
+    <color name="widget_stroke">#FF38383A</color>
+    <color name="widget_text">#FFFFFFFF</color>
+    <color name="widget_title">#FF98989D</color>
+    <color name="widget_accent">#FF0A84FF</color>
+</resources>

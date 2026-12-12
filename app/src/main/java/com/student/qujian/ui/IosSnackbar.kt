@@ -1,5 +1,6 @@
 package com.student.qujian.ui
 
+import com.student.qujian.ui.BouncyTextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,7 +59,7 @@ private fun IosSnackbar(data: SnackbarData) {
         val actionLabel = data.visuals.actionLabel
         if (actionLabel != null) {
             Spacer(Modifier.width(12.dp))
-            TextButton(onClick = { data.performAction() }) {
+            BouncyTextButton(onClick = { data.performAction() }) {
                 Text(
                     actionLabel,
                     color = Accent,

@@ -10,4 +10,8 @@
     <string name="shortcut_scan_short">微信扫一扫</string>
     <string name="shortcut_scan_long">打开微信扫一扫取件</string>
     <string name="shortcut_disabled">该快捷方式暂不可用</string>
+
+    <!-- 桌面小组件 -->
+    <string name="widget_name">取件助手</string>
+    <string name="widget_description">在桌面显示待取包裹数量与最近的取件码，点击可直接打开取件助手。</string>
 </resources>

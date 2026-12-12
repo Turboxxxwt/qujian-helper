@@ -2,10 +2,12 @@ package com.student.qujian.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.student.qujian.model.CustomRule
 import com.student.qujian.model.Pickup
 import com.student.qujian.model.PickupLog
 import com.student.qujian.model.Platform
-import com.student.qujian.model.SmsEntry
+import com.student.qujian.model.ThemeMode
+import com.student.qujian.service.PickupWidgetProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +23,8 @@ object PickupStore {
 
     private val json = Json { ignoreUnknownKeys = true }
     private lateinit var prefs: SharedPreferences
+    /** 应用上下文：桌面组件数据刷新需要（在 init 中注入） */
+    private var appContext: Context? = null
 
     private val _pickups = MutableStateFlow<List<Pickup>>(emptyList())
     val pickups: StateFlow<List<Pickup>> = _pickups.asStateFlow()
@@ -36,11 +40,16 @@ object PickupStore {
     private val _guardEnabled = MutableStateFlow(false)
     val guardEnabled: StateFlow<Boolean> = _guardEnabled.asStateFlow()
 
-    /** 手动加入的短信库：与系统短信互补，扫描时一起解析 */
-    private val _smsLibrary = MutableStateFlow<List<SmsEntry>>(emptyList())
-    val smsLibrary: StateFlow<List<SmsEntry>> = _smsLibrary.asStateFlow()
+    /** 外观模式：跟随系统 / 浅色 / 深色 */
+    private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    /** 用户自定义识别规则：优先于内置规则，解决各家驿站文案模板差异 */
+    private val _customRules = MutableStateFlow<List<CustomRule>>(emptyList())
+    val customRules: StateFlow<List<CustomRule>> = _customRules.asStateFlow()
 
     fun init(context: Context) {
+        appContext = context.applicationContext
         prefs = context.applicationContext.getSharedPreferences("qujian", Context.MODE_PRIVATE)
 
         prefs.getString("pickups", null)?.let { raw ->
@@ -55,10 +64,59 @@ object PickupStore {
         }
         _smsEnabled.value = prefs.getBoolean("sms_enabled", false)
         _guardEnabled.value = prefs.getBoolean("guard_enabled", false)
-        prefs.getString("sms_library", null)?.let { raw ->
+        prefs.getString("theme_mode", null)?.let { name ->
+            runCatching { _themeMode.value = ThemeMode.valueOf(name) }
+        }
+        prefs.getString("custom_rules", null)?.let { raw ->
             runCatching {
-                _smsLibrary.value = json.decodeFromString<List<SmsEntry>>(raw)
+                _customRules.value = json.decodeFromString<List<CustomRule>>(raw)
             }
+        }
+        // 把已保存的用户规则推送给解析器（后台服务也会用到）
+        CodeParser.setCustomRules(_customRules.value)
+        // 进程重建/开机后按当前待取数据刷新桌面组件
+        refreshWidget()
+    }
+
+    // ===== 自定义识别规则 =====
+
+    fun addCustomRule(name: String, pattern: String, example: String) {
+        val rule = CustomRule(
+            id = UUID.randomUUID().toString(),
+            name = name.trim().ifBlank { "自定义规则" },
+            pattern = pattern.trim(),
+            example = example.trim()
+        )
+        _customRules.value = listOf(rule) + _customRules.value
+        persistCustomRules()
+    }
+
+    fun updateCustomRule(rule: CustomRule) {
+        _customRules.value = _customRules.value.map { if (it.id == rule.id) rule else it }
+        persistCustomRules()
+    }
+
+    fun removeCustomRule(id: String) {
+        _customRules.value = _customRules.value.filterNot { it.id == id }
+        persistCustomRules()
+    }
+
+    fun setCustomRuleEnabled(id: String, enabled: Boolean) {
+        _customRules.value = _customRules.value.map {
+            if (it.id == id) it.copy(enabled = enabled) else it
+        }
+        persistCustomRules()
+    }
+
+    private fun persistCustomRules() {
+        prefs.edit().putString("custom_rules", json.encodeToString(_customRules.value)).apply()
+        CodeParser.setCustomRules(_customRules.value)
+    }
+
+    /** 数据变化后主动刷新桌面组件（无桌面组件时为空操作） */
+    private fun refreshWidget() {
+        appContext?.let { ctx ->
+            runCatching { com.student.qujian.service.PickupWidgetProvider.refresh(ctx) }
         }
     }
 
@@ -74,35 +132,6 @@ object PickupStore {
 
     fun markAgreementAccepted() {
         prefs.edit().putBoolean("agreement_accepted", true).apply()
-    }
-
-    /**
-     * 批量加入短信库。空行分隔的多条短信由 UI 层拆分后传入。
-     * @return 实际加入条数
-     */
-    fun addSmsEntries(blocks: List<String>): Int {
-        val cleaned = blocks.map { it.trim() }.filter { it.isNotEmpty() }
-        if (cleaned.isEmpty()) return 0
-        val now = System.currentTimeMillis()
-        _smsLibrary.value = cleaned.map { text ->
-            SmsEntry(id = UUID.randomUUID().toString(), text = text, date = now)
-        } + _smsLibrary.value
-        persistSmsLibrary()
-        return cleaned.size
-    }
-
-    fun removeSmsEntry(id: String) {
-        _smsLibrary.value = _smsLibrary.value.filterNot { it.id == id }
-        persistSmsLibrary()
-    }
-
-    fun clearSmsLibrary() {
-        _smsLibrary.value = emptyList()
-        persistSmsLibrary()
-    }
-
-    private fun persistSmsLibrary() {
-        prefs.edit().putString("sms_library", json.encodeToString(_smsLibrary.value)).apply()
     }
 
     /**
@@ -183,6 +212,7 @@ object PickupStore {
 
     private fun persistLogs() {
         prefs.edit().putString("pickup_logs", json.encodeToString(_logs.value)).apply()
+        refreshWidget()
     }
 
     /** 手动添加（无解析结果时） */
@@ -232,7 +262,13 @@ object PickupStore {
         prefs.edit().putBoolean("guard_enabled", enabled).apply()
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        _themeMode.value = mode
+        prefs.edit().putString("theme_mode", mode.name).apply()
+    }
+
     private fun persist() {
         prefs.edit().putString("pickups", json.encodeToString(_pickups.value)).apply()
+        refreshWidget()
     }
 }

@@ -86,6 +86,19 @@
                 android:value="保持取件通知与短信的后台实时监听，未打开应用也能识别取件码" />
         </service>
 
+        <!-- 桌面小组件：标准 AppWidget，兼容原生及 ColorOS/EMUI/MIUI 等主流 ROM -->
+        <receiver
+            android:name=".service.PickupWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/appwidget_info" />
+        </receiver>
+
         <!-- 开机自启：重启后按用户设置恢复后台守护 -->
         <receiver
             android:name=".service.BootReceiver"

@@ -1,5 +1,6 @@
 package com.student.qujian.ui
 
+import com.student.qujian.ui.BouncyIconButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -111,7 +112,7 @@ private val permissionSections = listOf(
     ),
     LegalSection(
         "短信权限（可选）",
-        "包括接收短信（RECEIVE_SMS）与读取短信（READ_SMS）两项。仅用于识别取件短信中的取件码，通过广播与本地短信库扫描两种方式工作。所有解析在本地完成，不上传、不备份短信内容。可在「设置 → 取件来源 → 短信读取」中关闭。"
+        "包括接收短信（RECEIVE_SMS）与读取短信（READ_SMS）两项。仅用于识别取件短信中的取件码，通过广播与本地短信扫描两种方式工作。所有解析在本地完成，不上传、不备份短信内容。可在「设置 → 取件来源 → 短信读取」中关闭。"
     ),
     LegalSection(
         "通知权限（Android 13+）",
@@ -177,7 +178,7 @@ fun LegalScreen(doc: LegalDoc, onBack: () -> Unit) {
                     .padding(top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                BouncyIconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "返回",

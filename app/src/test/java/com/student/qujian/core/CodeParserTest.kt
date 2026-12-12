@@ -207,6 +207,103 @@ class CodeParserTest {
     }
 
     @Test
+    fun `近邻宝包裹柜D23号格口识别三级定位`() {
+        // 图片 OCR 文本：3号柜】后面夹了「包裹柜」修饰词，D23 应识别为三级柜号
+        val text = """
+            邮政快递包裹 9823876055293
+            待取件 12-09 09:20
+            待取件 您的快递已派送至【航院近邻宝【3号柜】包裹柜D23号格口;包裹柜联系方式：18839795952
+            航院近邻宝【3号柜】
+            取件码 21437960
+        """.trimIndent()
+        val r = CodeParser.parse(text)
+        assertEquals("21437960", r?.code)
+        assertEquals("室外快递柜", r?.area)
+        assertEquals("3号柜", r?.spot)
+        assertEquals("D23", r?.slot)
+        assertEquals("邮政", r?.expressCompany)
+    }
+
+    // ===== OCR 变体鲁棒性测试（图片识别场景）=====
+
+    @Test
+    fun `OCR全角数字码识别`() {
+        val r = CodeParser.parse("【取件码】您的取件码为 ２１４３７９６０")
+        assertEquals("21437960", r?.code)
+    }
+
+    @Test
+    fun `OCR关键词拆字合并后识别`() {
+        val r = CodeParser.parse("【快递】您的取 件 码是 21437960")
+        assertEquals("21437960", r?.code)
+    }
+
+    @Test
+    fun `OCR数字被空格切开后识别`() {
+        val r = CodeParser.parse("【快递】取件码 2 143 7960")
+        assertEquals("21437960", r?.code)
+    }
+
+    @Test
+    fun `OCR混淆字符O纠正为0`() {
+        val r = CodeParser.parse("【快递】取件码 2143796O")
+        assertEquals("21437960", r?.code)
+    }
+
+    @Test
+    fun `OCR漏掉取件码关键词时裸码兜底`() {
+        // 只有一行加粗数字，无任何关键词——裸码兜底应命中
+        val r = CodeParser.parse("【近邻宝】包裹已到达\n航院近邻宝【3号柜】\n21437960")
+        assertEquals("21437960", r?.code)
+    }
+
+    @Test
+    fun `裸码兜底不误抓手机号与单号`() {
+        // 有取件码关键词时走关键词规则；裸码兜底仅在全未命中时启用，且不取手机号
+        val text = """
+            邮政快递包裹 9823876055293
+            客服 18839795952
+            取件码 21437960
+        """.trimIndent()
+        val results = CodeParser.parseAll(text)
+        assertEquals(1, results.size)
+        assertEquals("21437960", results[0].code)
+    }
+
+    @Test
+    fun `字母开头取件码不被混淆纠正破坏`() {
+        val r = CodeParser.parse("【拼多多】取件码 A1234")
+        assertEquals("A1234", r?.code)
+    }
+
+    @Test
+    fun `真实图片多字段OCR文本综合识别`() {
+        // 完整模拟 ML Kit 对该截图的输出（含地图噪声、地图App的"包裹"按钮等）
+        val text = """
+            12:28 92 5G
+            客服 包裹
+            已放入代收点
+            距收货地765米
+            邮政快递包裹 9823876055293
+            复制 打电话
+            待取件 12-09 09:20
+            待取件 您的快递已派送至【航院近邻宝【3号柜】包裹柜D23号格口；包裹柜联系方式：18839795952...展开
+            航院近邻宝【3号柜】
+            取件码 21437960 复制
+            找人帮取
+            查看更多物流明细
+            送至 郑州航空工业管理学院东校区
+        """.trimIndent()
+        val results = CodeParser.parseAll(text)
+        assertEquals(1, results.size)
+        assertEquals("21437960", results[0].code)
+        assertEquals("室外快递柜", results[0].area)
+        assertEquals("3号柜", results[0].spot)
+        assertEquals("D23", results[0].slot)
+        assertEquals("邮政", results[0].expressCompany)
+    }
+
+    @Test
     fun `手动导入多条短信按空行拆分解析`() {
         val pasted = """
             取件码 17917704

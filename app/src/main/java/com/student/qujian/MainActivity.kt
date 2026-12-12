@@ -1,5 +1,6 @@
 package com.student.qujian
 
+import com.student.qujian.ui.BouncyTextButton
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -14,15 +15,18 @@ import com.student.qujian.core.AppLinks
 import com.student.qujian.core.PickupStore
 import com.student.qujian.core.ShortcutHelper
 import com.student.qujian.service.GuardService
+import com.student.qujian.service.PickupWidgetProvider
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -59,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.student.qujian.ui.AboutScreen
 import com.student.qujian.ui.AgreementDialog
+import com.student.qujian.ui.CustomRuleScreen
 import com.student.qujian.ui.FeatureIntroScreen
 import com.student.qujian.ui.HomeScreen
 import com.student.qujian.ui.LegalDoc
@@ -69,10 +74,10 @@ import com.student.qujian.ui.ReleaseNote
 import com.student.qujian.ui.ReleaseNotes
 import com.student.qujian.ui.ReleaseNotesScreen
 import com.student.qujian.ui.SettingsScreen
-import com.student.qujian.ui.SmsLibraryScreen
 import com.student.qujian.ui.SourceSettingsScreen
 import com.student.qujian.ui.UpdateAnnouncementDialog
 import com.student.qujian.ui.SplashScreen
+import com.student.qujian.ui.Motion
 import com.student.qujian.ui.rememberReduceMotion
 
 class MainActivity : ComponentActivity() {
@@ -112,6 +117,8 @@ class MainActivity : ComponentActivity() {
         if (PickupStore.guardEnabled.value) {
             runCatching { GuardService.start(this) }
         }
+        // 回到前台同步一次桌面组件（后台可能新增了取件码）
+        PickupWidgetProvider.refresh(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -159,14 +166,20 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppContent() {
     var screen by remember { mutableStateOf(Screen.Home) }
-    // 短信库可从首页扫描弹层或取件来源页进入，返回时回到进来时的页面
-    var smsLibraryFrom by remember { mutableStateOf(Screen.Source) }
     // 关于页进入的声明文档类型
     var legalDoc by remember { mutableStateOf(LegalDoc.OPEN_SOURCE) }
     var showSplash by remember { mutableStateOf(true) }
     var showExitConfirm by remember { mutableStateOf(false) }
     val reduce = rememberReduceMotion()
     val context = LocalContext.current
+
+    // 导航方向只在「点击事件/返回键」回调里写入，组合期只读，避免在 transitionSpec/composition
+    // 里写 state 造成竞争与 zIndex 抖动。ordinal 越大层级越深，前进=true，后退=false。
+    var navigatingForward by remember { mutableStateOf(true) }
+    val navigateTo: (Screen) -> Unit = { next ->
+        navigatingForward = next.ordinal > screen.ordinal
+        screen = next
+    }
 
     // 统一退出：仅结束界面并从「最近任务」列表中移除卡片，解决退出后后台任务仍残留的问题。
     // 注意：绝不能停 GuardService / 关守护开关 / 注销短信监听——那会让「未打开 App 也能识别」失效。
@@ -195,65 +208,66 @@ private fun AppContent() {
         }
     }
 
-    // 导航方向：由 transitionSpec 在每次切换时写入，供 content 判断页面层级。
-    // 前进时新页在上层；返回时当前页（退出页）在上层，才能让底层视差滑入可见。
-    var navigatingForward by remember { mutableStateOf(true) }
-
     Box(Modifier.fillMaxSize()) {
         // 主界面作为底层，开屏淡出后自然露出
         AnimatedContent(
             targetState = screen,
             transitionSpec = {
-                // iOS 导航转场 + 视差：
-                // 前进 — 新页整屏右滑入（上层），旧页向左视差（下层）
-                // 返回 — 当前页整屏右滑出（上层），父页从左视差滑入（下层）
-                navigatingForward = targetState.ordinal > initialState.ordinal
-                val spec = if (reduce) {
-                    tween<IntOffset>(durationMillis = 0)
+                // 覆盖式水平转场 + 物理弹簧 + 轻微缩放淡入（iOS 导航的顺滑实现）：
+                // 前进 — 新页整屏从右滑入并轻微放大浮现，盖住旧页；旧页静止保持可见。
+                // 返回 — 当前页整屏右滑出并轻微缩小淡出，露出下方始终静止的父页。
+                // 用弹簧替代固定时长，跟随刷新率物理趋近，起停更自然无顿挫；
+                // 对侧位移为 0、无缩放淡出，避免中间态两页各露一半、出现竖直分界的撕裂感。
+                val forward = navigatingForward
+                val spec = Motion.page<IntOffset>(reduce)
+                val scaleSpec = Motion.page<Float>(reduce)
+                val fadeSpec = if (reduce) tween<Float>(0) else tween<Float>(180)
+                if (forward) {
+                    (slideInHorizontally(animationSpec = spec) { it } +
+                        scaleIn(initialScale = 0.97f, animationSpec = scaleSpec) +
+                        fadeIn(animationSpec = fadeSpec)) togetherWith
+                        (slideOutHorizontally(animationSpec = spec) { 0 })
                 } else {
-                    tween<IntOffset>(durationMillis = 420, easing = FastOutSlowInEasing)
-                }
-                if (navigatingForward) {
-                    (slideInHorizontally(animationSpec = spec) { it }) togetherWith
-                        (slideOutHorizontally(animationSpec = spec) { -it / 3 })
-                } else {
-                    (slideInHorizontally(animationSpec = spec) { -it / 3 }) togetherWith
-                        (slideOutHorizontally(animationSpec = spec) { it })
+                    (slideInHorizontally(animationSpec = spec) { 0 }) togetherWith
+                        (slideOutHorizontally(animationSpec = spec) { it } +
+                            scaleOut(targetScale = 0.97f, animationSpec = scaleSpec) +
+                            fadeOut(animationSpec = fadeSpec))
                 }
             },
             label = "screen"
         ) { target ->
-            // 退出页提到上层：前进时进入页在上、返回时退出页在上，视差才不会互相遮挡
-            val isEntering = this.transition.targetState != EnterExitState.PostExit
-            val onTop = if (navigatingForward) isEntering else !isEntering
+            // 层级由导航时写入的方向 state 决定（组合期只读），避免 zIndex 抖动。
+            // 前进时进入页在上盖住旧页；返回时退出页在上滑走、露出静止的父页。
+            val forward = navigatingForward
+            val isEntering = transition.targetState != EnterExitState.PostExit
+            val onTop = if (forward) isEntering else !isEntering
             Box(Modifier.zIndex(if (onTop) 1f else 0f)) {
-            when (target) {
-                Screen.Home -> HomeScreen(
-                    onSettings = { screen = Screen.Settings },
-                    onSmsLibrary = { smsLibraryFrom = Screen.Home; screen = Screen.SmsLibrary }
-                )
-                Screen.Settings -> SettingsScreen(
-                    onBack = { screen = Screen.Home },
-                    onAbout = { screen = Screen.About },
-                    onReleaseNotes = { screen = Screen.ReleaseNotes },
-                    onPickupLog = { screen = Screen.PickupLog },
-                    onSource = { screen = Screen.Source },
-                    onFeatureIntro = { screen = Screen.FeatureIntro }
-                )
-                Screen.FeatureIntro -> FeatureIntroScreen(onBack = { screen = Screen.Settings })
-                Screen.Source -> SourceSettingsScreen(
-                    onBack = { screen = Screen.Settings },
-                    onSmsLibrary = { smsLibraryFrom = Screen.Source; screen = Screen.SmsLibrary }
-                )
-                Screen.SmsLibrary -> SmsLibraryScreen(onBack = { screen = smsLibraryFrom })
-                Screen.About -> AboutScreen(
-                    onBack = { screen = Screen.Settings },
-                    onLegal = { doc -> legalDoc = doc; screen = Screen.Legal }
-                )
-                Screen.Legal -> LegalScreen(doc = legalDoc, onBack = { screen = Screen.About })
-                Screen.ReleaseNotes -> ReleaseNotesScreen(onBack = { screen = Screen.Settings })
-                Screen.PickupLog -> PickupLogScreen(onBack = { screen = Screen.Settings })
-            }
+                when (target) {
+                    Screen.Home -> HomeScreen(
+                        onSettings = { navigateTo(Screen.Settings) }
+                    )
+                    Screen.Settings -> SettingsScreen(
+                        onBack = { navigateTo(Screen.Home) },
+                        onAbout = { navigateTo(Screen.About) },
+                        onReleaseNotes = { navigateTo(Screen.ReleaseNotes) },
+                        onPickupLog = { navigateTo(Screen.PickupLog) },
+                        onSource = { navigateTo(Screen.Source) },
+                        onFeatureIntro = { navigateTo(Screen.FeatureIntro) },
+                        onCustomRule = { navigateTo(Screen.CustomRule) }
+                    )
+                    Screen.FeatureIntro -> FeatureIntroScreen(onBack = { navigateTo(Screen.Settings) })
+                    Screen.CustomRule -> CustomRuleScreen(onBack = { navigateTo(Screen.Settings) })
+                    Screen.Source -> SourceSettingsScreen(
+                        onBack = { navigateTo(Screen.Settings) }
+                    )
+                    Screen.About -> AboutScreen(
+                        onBack = { navigateTo(Screen.Settings) },
+                        onLegal = { doc -> legalDoc = doc; navigateTo(Screen.Legal) }
+                    )
+                    Screen.Legal -> LegalScreen(doc = legalDoc, onBack = { navigateTo(Screen.About) })
+                    Screen.ReleaseNotes -> ReleaseNotesScreen(onBack = { navigateTo(Screen.Settings) })
+                    Screen.PickupLog -> PickupLogScreen(onBack = { navigateTo(Screen.Settings) })
+                }
             }
         }
 
@@ -311,16 +325,16 @@ private fun AppContent() {
             exitApp()
             return@BackHandler
         }
-        screen = when (screen) {
+        val next = when (screen) {
             Screen.Home -> {
                 showExitConfirm = true
                 Screen.Home
             }
             Screen.Settings -> Screen.Home
-            Screen.SmsLibrary -> smsLibraryFrom
-            Screen.Source, Screen.FeatureIntro, Screen.About, Screen.ReleaseNotes, Screen.PickupLog -> Screen.Settings
+            Screen.Source, Screen.FeatureIntro, Screen.CustomRule, Screen.About, Screen.ReleaseNotes, Screen.PickupLog -> Screen.Settings
             Screen.Legal -> Screen.About
         }
+        navigateTo(next)
     }
 }
 
@@ -352,10 +366,10 @@ private fun ExitConfirmDialog(guardOn: Boolean, onDismiss: () -> Unit, onExit: (
             )
             Spacer(Modifier.height(20.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(onClick = onDismiss) {
+                BouncyTextButton(onClick = onDismiss) {
                     Text("取消", fontSize = 16.sp, color = androidx.compose.ui.graphics.Color(0xFF8E8E93))
                 }
-                TextButton(onClick = onExit) {
+                BouncyTextButton(onClick = onExit) {
                     Text("退出", fontSize = 16.sp, color = androidx.compose.ui.graphics.Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -363,4 +377,4 @@ private fun ExitConfirmDialog(guardOn: Boolean, onDismiss: () -> Unit, onExit: (
     }
 }
 
-private enum class Screen { Home, Settings, FeatureIntro, Source, SmsLibrary, About, Legal, ReleaseNotes, PickupLog }
+private enum class Screen { Home, Settings, FeatureIntro, Source, CustomRule, About, Legal, ReleaseNotes, PickupLog }

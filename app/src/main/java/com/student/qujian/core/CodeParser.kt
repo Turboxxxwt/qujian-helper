@@ -1,5 +1,6 @@
 package com.student.qujian.core
 
+import com.student.qujian.model.CustomRule
 import com.student.qujian.model.Platform
 
 /**
@@ -89,12 +90,128 @@ object CodeParser {
         val identity: Boolean
     )
 
+    // ===== 用户自定义识别规则 =====
+
+    /**
+     * 用户规则由 PickupStore 在初始化/变更时推送。
+     * @Volatile 保证后台服务线程与 UI 线程看到一致的最新规则。
+     * 置信度 97 高于所有内置规则，确保同类文案以用户规则为准。
+     */
+    @Volatile
+    private var userRules: List<Rule> = emptyList()
+
+    /** 由外部（PickupStore）加载并应用用户自定义规则；非法正则自动忽略，不影响内置规则 */
+    fun setCustomRules(rules: List<CustomRule>) {
+        userRules = rules.filter { it.enabled }.mapNotNull { r ->
+            runCatching { Rule(Regex(r.pattern), confidence = 97, identity = false) }.getOrNull()
+        }
+    }
+
+    /** 仅用于单元测试重置状态 */
+    internal fun clearCustomRulesForTest() {
+        userRules = emptyList()
+    }
+
+    /** 用用户规则扫描归一化文本，按码去重、保留置信度最高者 */
+    private fun matchUserRules(norm: String, packageName: String?): List<Result> {
+        if (userRules.isEmpty()) return emptyList()
+        val found = LinkedHashMap<String, Result>()
+        for (rule in userRules) {
+            for (match in rule.regex.findAll(norm)) {
+                val raw = match.groupValues.getOrNull(1) ?: continue
+                val code = normalizeCode(raw)
+                if (isInvalid(code)) continue
+                val codePos = match.groups[1]?.range?.first ?: match.range.first
+                val candidate = buildResult(code, norm, packageName, rule, codePos)
+                val existing = found[candidate.code]
+                if (existing == null || candidate.confidence > existing.confidence) {
+                    found[candidate.code] = candidate
+                }
+            }
+        }
+        return found.values.toList()
+    }
+
+    /**
+     * 裸码兜底正则：独立的 4-12 位数字或字母数字 token。
+     * 仅当关键词规则未命中时启用，用于 OCR 把「取件码」三字完全漏掉的场景
+     * （如图片里只有一行加粗的「21437960」）。
+     * 前后用边界断言，避免从更长串（手机号/单号）中间截取。
+     */
+    private val BARE_CODE = Regex("(?<![0-9A-Za-z])([0-9A-Za-z][0-9A-Za-z\\-]{3,11})(?![0-9A-Za-z])")
+    private val BARE_RULE = Rule(BARE_CODE, confidence = 55, identity = false)
+
+    /**
+     * 裸码候选是否足够安全：
+     * - 非全数字长串（>=11 位多为手机号/单号，由 isInvalid 拦截）
+     * - 排除纯字母（如英文单词被误抓）
+     * - 排除日期/时间/价格
+     * - 纯数字时要求 4-10 位（取件码常见长度）
+     * - 字母数字混合时要求含数字且以字母或数字开头（如 A1234、O12）
+     */
+    private fun isBareCodeSafe(code: String): Boolean {
+        val c = code.trim('-')
+        if (c.length !in 4..12) return false
+        if (c.all { it.isLetter() }) return false // 纯字母多为噪声
+        val allDigits = c.all { it.isDigit() }
+        if (allDigits && c.length !in 4..10) return false
+        if (c.matches(Regex("\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}"))) return false // 日期
+        if (c.matches(Regex("\\d{1,2}:\\d{2}"))) return false // 时间
+        if (c.all { it == '0' }) return false
+        return true
+    }
+
+    /**
+     * OCR 文本归一化：ML Kit 中文识别模型对截图输出存在多种变体，
+     * 这里在不改变语义的前提下统一格式，显著提升图片识别命中率。
+     *
+     * 处理：
+     * 1. 全角数字/字母 → 半角（如「２１４３７９６０」→「21437960」）
+     * 2. 全角冒号、顿号等 → 半角
+     * 3. 关键词被 OCR 拆字（如「取 件 码」「取件 码」）→ 合并为「取件码」
+     * 4. 数字码内部被空格切开（如「2 143 7960」）→ 去掉数字之间的空格
+     * 5. 易混淆字符纠正仅在明确的数字码上下文中进行，避免破坏字母码
+     */
+    private fun normalizeOcrText(raw: String): String {
+        var s = raw
+        // 1) 全角 ASCII（！～～）统一到半角：全角 = 半角码点 + 0xFEE0
+        val sb = StringBuilder(s.length)
+        for (ch in s) {
+            val c = ch.code
+            sb.append(
+                if (c in 0xFF01..0xFF5E) (c - 0xFEE0).toChar()
+                else when (ch) {
+                    '\u3000' -> ' ' // 全角空格
+                    '\u00A0' -> ' ' // 不间断空格
+                    else -> ch
+                }
+            )
+        }
+        s = sb.toString()
+        // 2) 关键词拆字合并：取 件 码 / 取件 码 / 取 件码 → 取件码（仅吞掉单空格）
+        s = s.replace(Regex("取\\s+件\\s+码"), "取件码")
+        s = s.replace(Regex("取件\\s+码"), "取件码")
+        s = s.replace(Regex("取\\s+件码"), "取件码")
+        // 其它常见关键词
+        s = s.replace(Regex("快递\\s+单号"), "快递单号")
+        s = s.replace(Regex("运\\s+单号"), "运单号")
+        s = s.replace(Regex("取件\\s+凭证"), "取件凭证")
+        // 3) 数字之间被空格切开（含全角已转半角）：仅当空格两侧均为数字时去掉
+        //    循环处理「2 143 7960」→「21437960」，不影响「12 号柜」这类文字
+        repeat(3) {
+            s = s.replace(Regex("(?<=\\d) +(?=\\d)"), "")
+        }
+        return s
+    }
+
     /**
      * 规范化取件码：
      * 1. 近邻宝「5940-3017」「0899-5113」这类两段数字码 → 去横线 8 位（59403017 / 08995113）。
      * 2. 三段式货架码（室内货架区）：货架号统一补零为 3 位，如
      *    「4-6-6007」→「004-6-6007」、「04-6-6007」→「004-6-6007」。
      *    这样多条规则捕获同一货架码时归一到同一字符串，去重后只保留一个。
+     * 3. 数字码中的易混淆字符纠正（O→0、l/I→1、S→5、B→8、Z→2、G→6），
+     *    仅在「码几乎全为数字、只夹了 1~2 个易混淆字母」时进行，避免破坏 A1234 等字母码。
      */
     private fun normalizeCode(code: String): String {
         val raw = code.trim().trim('-')
@@ -105,6 +222,20 @@ object CodeParser {
         if (threePart != null) {
             val shelf = threePart.groupValues[1].padStart(3, '0')
             return "$shelf-${threePart.groupValues[2]}-${threePart.groupValues[3]}"
+        }
+        // 混淆字符纠正：码里含数字，且非数字字符仅为易混淆字母时，替换为对应数字。
+        // 例：2143796O → 21437960、l2345678 → 12345678；纯字母码 A1234 不受影响。
+        val confusable = mapOf(
+            'O' to '0', 'o' to '0',
+            'l' to '1', 'I' to '1', 'i' to '1',
+            'S' to '5', 's' to '5', 'B' to '8', 'Z' to '2', 'z' to '2', 'G' to '6'
+        )
+        val hasDigit = raw.any { it.isDigit() }
+        val nonDigits = raw.filter { !it.isDigit() && it != '-' }
+        if (hasDigit && nonDigits.isNotEmpty() && nonDigits.all { it in confusable }) {
+            val fixed = raw.map { confusable[it] ?: it }.joinToString("")
+            // 仅在纠正结果仍满足基本码形（长度未变、非全零）时采纳
+            if (fixed.length == raw.length && !fixed.all { it == '0' }) return fixed
         }
         return raw
     }
@@ -288,9 +419,21 @@ object CodeParser {
         }
 
         // 三级柜号/层位：【N号柜】后的字母数字标识 → O12；三段码 → 2排3070；文本 X排Y → 2排3012
+        // 近邻宝文案常见写法（按优先级）：
+        //   a) 「包裹柜D23号格口」「包裹柜O12号格口」——号柜】后夹修饰词
+        //   b) 「格口D23」「D23号格口」——格口作前缀或后缀
+        //   c) 「【5号柜】O12」——最简，号柜后直接跟字母数字
+        // 统一取「字母+1~4位数字」的格口号，允许跳过包裹柜/包裹/柜/格口等修饰词。
+        val cabinetSlot = Regex("号柜\\s*[】\\]]?\\s*(?:包裹柜|包裹|柜|格口)?\\s*([A-Za-z]\\d{1,4})")
         val slot = when {
-            Regex("号柜\\s*[】\\]]?\\s*([A-Za-z]\\d{1,4})").find(text) != null ->
-                Regex("号柜\\s*[】\\]]?\\s*([A-Za-z]\\d{1,4})").find(text)!!.groupValues[1].uppercase()
+            cabinetSlot.find(text) != null ->
+                cabinetSlot.find(text)!!.groupValues[1].uppercase()
+            // 「格口D23」「格口 A12」
+            Regex("格口\\s*([A-Za-z]\\d{1,4})").find(text) != null ->
+                Regex("格口\\s*([A-Za-z]\\d{1,4})").find(text)!!.groupValues[1].uppercase()
+            // 「D23号格口」「A12格口」
+            Regex("([A-Za-z]\\d{1,4})\\s*号?格口").find(text) != null ->
+                Regex("([A-Za-z]\\d{1,4})\\s*号?格口").find(text)!!.groupValues[1].uppercase()
             shelfCode != null ->
                 "${shelfCode.groupValues[2]}排${shelfCode.groupValues[3]}"
             Regex("([0-9]{1,2})\\s*排\\s*([0-9]{2,4})").find(text) != null ->
@@ -341,19 +484,38 @@ object CodeParser {
     fun parse(text: String, packageName: String? = null): Result? {
         if (text.isBlank()) return null
 
+        // OCR 文本归一化：全角转半角、关键词拆字合并、数字空格合并
+        val norm = normalizeOcrText(text)
+
+        // 用户自定义规则优先：它本来就用于兜底内置规则的盲区，
+        // 因此不受内置「快递语境」关键词限制，命中即采纳。
+        val userHits = matchUserRules(norm, packageName)
+        if (userHits.isNotEmpty()) return userHits.maxByOrNull { it.confidence }
+
         // 必须出现在快递语境里，避免误抓普通验证码
-        val hasContext = text.contains(Regex("取件|快递|驿站|包裹|配送|物流|丰巢|柜"))
+        val hasContext = norm.contains(Regex("取件|快递|驿站|包裹|配送|物流|丰巢|柜"))
         if (!hasContext) return null
 
         var best: Result? = null
         for (rule in rules) {
-            val match = rule.regex.find(text) ?: continue
+            val match = rule.regex.find(norm) ?: continue
             val code = normalizeCode(match.groupValues[1])
             if (isInvalid(code)) continue
             val codePos = match.groups[1]?.range?.first ?: match.range.first
-            val candidate = buildResult(code, text, packageName, rule, codePos)
+            val candidate = buildResult(code, norm, packageName, rule, codePos)
             if (best == null || candidate.confidence > best.confidence) {
                 best = candidate
+            }
+        }
+        // 裸码兜底：关键词规则全未命中时，才用低置信度裸码，降低误抓风险
+        if (best == null) {
+            for (match in BARE_CODE.findAll(norm)) {
+                val raw = match.groupValues[1]
+                val code = normalizeCode(raw)
+                if (isInvalid(code) || !isBareCodeSafe(code)) continue
+                val codePos = match.groups[1]?.range?.first ?: match.range.first
+                val candidate = buildResult(code, norm, packageName, BARE_RULE, codePos)
+                if (best == null || candidate.confidence > best.confidence) best = candidate
             }
         }
         return best
@@ -365,23 +527,43 @@ object CodeParser {
      */
     fun parseAll(text: String, packageName: String? = null): List<Result> {
         if (text.isBlank()) return emptyList()
-        val hasContext = text.contains(Regex("取件|快递|驿站|包裹|配送|物流|丰巢|柜|取货"))
-        if (!hasContext) return emptyList()
+
+        // OCR 文本归一化
+        val norm = normalizeOcrText(text)
+        val userHits = matchUserRules(norm, packageName)
+        val hasContext = norm.contains(Regex("取件|快递|驿站|包裹|配送|物流|丰巢|柜|取货"))
+        if (userHits.isEmpty() && !hasContext) return emptyList()
 
         val found = LinkedHashMap<String, Result>()
+        // 用户规则先入库：内置规则抓到同码时只在置信度更高时才覆盖（用户规则 97 最高）
+        for (hit in userHits) found[hit.code] = hit
         for (rule in rules) {
-            for (match in rule.regex.findAll(text)) {
+            for (match in rule.regex.findAll(norm)) {
                 val code = normalizeCode(match.groupValues[1])
                 if (isInvalid(code)) continue
                 // 图片里多条取件码时，以该码在原文中的位置为锚点，
                 // 选离它最近的快递公司与单号，避免串到相邻条目
                 val codePos = match.groups[1]?.range?.first ?: match.range.first
-                val candidate = buildResult(code, text, packageName, rule, codePos)
+                val candidate = buildResult(code, norm, packageName, rule, codePos)
                 val existing = found[candidate.code]
                 if (existing == null || candidate.confidence > existing.confidence) {
                     found[candidate.code] = candidate
                 }
             }
+        }
+        // 裸码兜底：整图关键词规则一条都没命中时，才启用，且只取最可信的一条，
+        // 避免把手机号、订单号、价格等噪声一次性灌入取件列表。
+        if (found.isEmpty()) {
+            var bare: Result? = null
+            for (match in BARE_CODE.findAll(norm)) {
+                val raw = match.groupValues[1]
+                val code = normalizeCode(raw)
+                if (isInvalid(code) || !isBareCodeSafe(code)) continue
+                val codePos = match.groups[1]?.range?.first ?: match.range.first
+                val candidate = buildResult(code, norm, packageName, BARE_RULE, codePos)
+                if (bare == null || candidate.confidence > bare.confidence) bare = candidate
+            }
+            if (bare != null) found[bare.code] = bare
         }
         return found.values.toList()
     }

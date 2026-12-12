@@ -7,10 +7,14 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.student.qujian.core.PickupStore
+import com.student.qujian.model.ThemeMode
 
 // iOS 系统色板
 val Ink = Color(0xFF000000)            // label
@@ -48,7 +52,14 @@ private val DarkColors = darkColorScheme(
 
 @Composable
 fun QujianTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+    // 外观模式：跟随系统 / 强制浅色 / 强制深色
+    val themeMode by PickupStore.themeMode.collectAsState()
+    val systemDark = isSystemInDarkTheme()
+    val dark = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
     val colors = if (dark) DarkColors else LightColors
     val view = LocalView.current
     if (!view.isInEditMode) {

@@ -1,5 +1,6 @@
 package com.student.qujian.ui
 
+import com.student.qujian.ui.BouncyIconButton
 import android.Manifest
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -12,22 +13,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Campaign
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.automirrored.outlined.Rule
 import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Sms
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.student.qujian.core.GuardHelper
 import com.student.qujian.core.NotificationHelper
 import com.student.qujian.core.PickupStore
+import com.student.qujian.model.ThemeMode
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,11 +68,14 @@ fun SettingsScreen(
     onReleaseNotes: () -> Unit,
     onPickupLog: () -> Unit,
     onSource: () -> Unit,
-    onFeatureIntro: () -> Unit
+    onFeatureIntro: () -> Unit,
+    onCustomRule: () -> Unit
 ) {
     val context = LocalContext.current
     val granted = NotificationHelper.isGranted(context)
     val sms by PickupStore.smsEnabled.collectAsState()
+    val themeMode by PickupStore.themeMode.collectAsState()
+    var showThemePicker by remember { mutableStateOf(false) }
 
     // 一行概览：把通知读取与短信读取的状态合并展示
     val sourceSummary = when {
@@ -84,7 +95,7 @@ fun SettingsScreen(
                     .padding(top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                BouncyIconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "返回",
@@ -109,8 +120,8 @@ fun SettingsScreen(
         ) {
             Spacer(Modifier.height(8.dp))
 
-            // 所有设置项一字排开：通知读取与短信读取整合为单个「取件来源」入口，
-            // 点进二级页分别管理；关于APP 固定位于最下方。
+            // 所有板块从上到下依次排开为一张连续列表：
+            // 功能介绍 → 更新公告 → 外观 → 取件来源 → 识别规则 → 取件日志 → 关于APP
             IosCard {
                 IosRow(
                     title = "功能介绍",
@@ -127,10 +138,16 @@ fun SettingsScreen(
                 )
                 IosDivider()
                 IosRow(
-                    title = "取件日志",
-                    leading = { IosLeadingIcon(Icons.Outlined.History) },
-                    trailing = { IosChevron() },
-                    onClick = onPickupLog
+                    title = "外观",
+                    leading = { IosLeadingIcon(Icons.Outlined.Palette) },
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(themeMode.label, fontSize = 14.sp, color = Subtle)
+                            Spacer(Modifier.width(6.dp))
+                            IosChevron()
+                        }
+                    },
+                    onClick = { showThemePicker = true }
                 )
                 IosDivider()
                 IosRow(
@@ -146,7 +163,20 @@ fun SettingsScreen(
                     onClick = onSource
                 )
                 IosDivider()
-                // 关于APP 始终置于最下方
+                IosRow(
+                    title = "识别规则",
+                    leading = { IosLeadingIcon(Icons.AutoMirrored.Outlined.Rule) },
+                    trailing = { IosChevron() },
+                    onClick = onCustomRule
+                )
+                IosDivider()
+                IosRow(
+                    title = "取件日志",
+                    leading = { IosLeadingIcon(Icons.Outlined.History) },
+                    trailing = { IosChevron() },
+                    onClick = onPickupLog
+                )
+                IosDivider()
                 IosRow(
                     title = "关于APP",
                     leading = { IosLeadingIcon(Icons.Outlined.Info) },
@@ -158,6 +188,43 @@ fun SettingsScreen(
             Spacer(Modifier.height(40.dp))
         }
     }
+
+    if (showThemePicker) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showThemePicker = false }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(vertical = 8.dp)
+            ) {
+                Text(
+                    "外观模式",
+                    fontSize = 13.sp,
+                    color = Subtle,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+                ThemeMode.entries.forEach { mode ->
+                    IosRow(
+                        title = mode.label,
+                        titleColor = Accent,
+                        trailing = {
+                            if (mode == themeMode) {
+                                Icon(Icons.Outlined.Check, contentDescription = null, tint = Accent,
+                                    modifier = Modifier.size(22.dp))
+                            }
+                        },
+                        onClick = {
+                            PickupStore.setThemeMode(mode)
+                            showThemePicker = false
+                        },
+                        minHeight = 52.dp
+                    )
+                }
+            }
+        }
+    }
+
 }
 
 /**
@@ -167,12 +234,11 @@ fun SettingsScreen(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SourceSettingsScreen(onBack: () -> Unit, onSmsLibrary: () -> Unit) {
+fun SourceSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val granted = NotificationHelper.isGranted(context)
     val sms by PickupStore.smsEnabled.collectAsState()
     val guard by PickupStore.guardEnabled.collectAsState()
-    val library by PickupStore.smsLibrary.collectAsState()
     // 电池优化白名单状态需在回到页面时重新读取（用户可能刚从设置页返回）
     var batteryIgnored by remember { mutableStateOf(GuardHelper.isIgnoringBatteryOptimizations(context)) }
     // 从系统设置返回后刷新白名单状态
@@ -218,7 +284,7 @@ fun SourceSettingsScreen(onBack: () -> Unit, onSmsLibrary: () -> Unit) {
                     .padding(top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                BouncyIconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "返回",
@@ -300,31 +366,15 @@ fun SourceSettingsScreen(onBack: () -> Unit, onSmsLibrary: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "开启守护后，App 会在通知栏保持一条常驻提示，以提升进程优先级。为确保锁屏后仍能监听，建议同时加入电池优化白名单。关闭守护即停止常驻通知。",
+                "开启守护后，App 会在通知栏显示常驻提示，只显示待取包裹数量、不显示具体取件码，点击可直达取件助手，也可在通知栏直接关闭守护。为确保锁屏后仍能监听，建议同时加入电池优化白名单。",
                 fontSize = 13.sp,
                 color = Subtle,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
 
             Spacer(Modifier.height(24.dp))
-            IosCard {
-                IosRow(
-                    title = "管理短信库",
-                    leading = { IosLeadingIcon(Icons.Outlined.FolderOpen) },
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${library.size} 条", fontSize = 14.sp, color = Subtle)
-                            Spacer(Modifier.width(6.dp))
-                            IosChevron()
-                        }
-                    },
-                    onClick = onSmsLibrary
-                )
-            }
-
-            Spacer(Modifier.height(24.dp))
             Text(
-                "两项均开启时，取件码可通过通知与短信两种途径自动识别。手动粘贴的短信会存入短信库，与系统短信一起参与扫描；即使关闭短信读取，短信库仍可独立扫描。",
+                "两项均开启时，取件码可通过通知与短信两种途径自动识别。首页「扫描短信」可按需补扫最近 1/3/7 天或指定日期之前的历史短信。",
                 fontSize = 13.sp,
                 color = Subtle,
                 modifier = Modifier.padding(horizontal = 4.dp)

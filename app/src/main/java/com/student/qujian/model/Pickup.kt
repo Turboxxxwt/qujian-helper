@@ -81,20 +81,6 @@ data class Pickup(
     val timeLabel: String get() = timestamp.toTimeLabel()
 }
 
-/**
- * 手动加入短信库的一条短信。
- * 与系统短信互补：网页端无法读系统短信，App 端则用短信库收纳用户粘贴的
- * 历史短信/截图文字，扫描时与系统短信一起参与日期过滤和取件码解析。
- */
-@Serializable
-data class SmsEntry(
-    val id: String,
-    val text: String,
-    val date: Long
-) {
-    val timeLabel: String get() = date.toTimeLabel()
-}
-
 /** 一条已取件的历史日志 */
 @Serializable
 data class PickupLog(

@@ -1,5 +1,7 @@
 package com.student.qujian.ui
 
+import com.student.qujian.ui.BouncyButton
+import com.student.qujian.ui.BouncyOutlinedButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,7 +103,7 @@ fun AgreementDialog(onAgree: () -> Unit, onDisagree: () -> Unit) {
             }
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth()) {
-                OutlinedButton(
+                BouncyOutlinedButton(
                     onClick = onDisagree,
                     modifier = Modifier
                         .weight(1f)
@@ -111,7 +113,7 @@ fun AgreementDialog(onAgree: () -> Unit, onDisagree: () -> Unit) {
                     Text("不同意", fontSize = 15.sp, color = Subtle)
                 }
                 Spacer(Modifier.width(12.dp))
-                Button(
+                BouncyButton(
                     onClick = onAgree,
                     modifier = Modifier
                         .weight(1.4f)
@@ -176,7 +178,7 @@ fun UpdateAnnouncementDialog(note: ReleaseNote, onDismiss: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             Text("作者：$AUTHOR_NAME", fontSize = 13.sp, color = Subtle)
             Spacer(Modifier.height(20.dp))
-            Button(
+            BouncyButton(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),

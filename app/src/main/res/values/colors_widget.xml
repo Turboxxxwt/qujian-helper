@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 桌面组件（RemoteViews 不支持动态取色，使用固定 iOS 色板，深色模式在 values-night 覆盖） -->
+    <color name="widget_bg">#FFFFFFFF</color>
+    <color name="widget_stroke">#FFE5E5EA</color>
+    <color name="widget_text">#FF000000</color>
+    <color name="widget_title">#FF8E8E93</color>
+    <color name="widget_accent">#FF007AFF</color>
+</resources>

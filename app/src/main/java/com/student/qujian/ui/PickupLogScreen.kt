@@ -1,5 +1,7 @@
 package com.student.qujian.ui
 
+import com.student.qujian.ui.BouncyIconButton
+import com.student.qujian.ui.BouncyTextButton
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -77,7 +79,7 @@ fun PickupLogScreen(onBack: () -> Unit) {
                     .padding(top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                BouncyIconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "返回",
@@ -167,10 +169,10 @@ fun PickupLogScreen(onBack: () -> Unit) {
                 )
                 Spacer(Modifier.height(20.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(onClick = { pendingDelete = null }) {
+                    BouncyTextButton(onClick = { pendingDelete = null }) {
                         Text("取消", fontSize = 16.sp, color = Subtle)
                     }
-                    TextButton(onClick = {
+                    BouncyTextButton(onClick = {
                         PickupStore.removeLog(log.id)
                         pendingDelete = null
                     }) {

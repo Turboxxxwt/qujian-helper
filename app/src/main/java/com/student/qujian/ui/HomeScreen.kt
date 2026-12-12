@@ -1,5 +1,6 @@
 package com.student.qujian.ui
 
+import com.student.qujian.ui.BouncyTextButton
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -41,13 +43,11 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,12 +64,15 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -85,6 +88,7 @@ import com.student.qujian.core.CodeParser
 import com.student.qujian.core.ImageRecognizer
 import com.student.qujian.core.NotificationHelper
 import com.student.qujian.core.PickupStore
+import com.student.qujian.core.ShareHelper
 import com.student.qujian.service.SmsMonitor
 import com.student.qujian.model.Pickup
 import com.student.qujian.model.Platform
@@ -96,7 +100,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
+fun HomeScreen(onSettings: () -> Unit) {
     val pickups by PickupStore.pickups.collectAsState()
     val context = LocalContext.current
     var granted by remember { mutableStateOf(NotificationHelper.isGranted(context)) }
@@ -106,6 +110,8 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
     var showScanDays by remember { mutableStateOf(false) }
     var showScanDate by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
+    // 取件完成确认：点击对勾先弹确认，确认后才归档（不再支持左滑完成）
+    var pendingDone by remember { mutableStateOf<Pickup?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
@@ -114,6 +120,24 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
     val onCopyCode: (String) -> Unit = { code ->
         clipboardManager.setText(AnnotatedString(code))
         scope.launch { snackbar.showSnackbar("已复制取件码") }
+    }
+
+    // 单条分享：调起系统分享面板，仅含取件码与位置，不含商品信息/单号
+    val onShare: (Pickup) -> Unit = { item ->
+        ShareHelper.share(context, item)
+    }
+
+    // 确认取件完成：归档到日志并从列表移除，提供撤销
+    val completePickup: (Pickup) -> Unit = { item ->
+        val log = PickupStore.archive(item)
+        PickupStore.remove(item.id)
+        scope.launch {
+            val result = snackbar.showSnackbar("已取件，已记入日志", "撤销")
+            if (result == SnackbarResult.ActionPerformed) {
+                PickupStore.restore(item)
+                if (log != null) PickupStore.removeLog(log.id)
+            }
+        }
     }
 
     fun hasReadSms(): Boolean = ContextCompat.checkSelfPermission(
@@ -206,7 +230,18 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
         }
     }
 
-    LaunchedEffect(Unit) { granted = NotificationHelper.isGranted(context) }
+    // 通知读取权限可能在系统设置页里变更；页面每次回到前台都重新读取真实状态，
+    // 避免「已授权却仍显示开启入口」或「跳转设置后假装已授权」的错位。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = NotificationHelper.isGranted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Scaffold(
         snackbarHost = { IosSnackbarHost(snackbar) },
@@ -307,7 +342,24 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
 
             Spacer(Modifier.height(28.dp))
 
-            IosSectionHeader("取件码")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(1f)) { IosSectionHeader("取件码") }
+                if (pickups.isNotEmpty()) {
+                    Text(
+                        "分享全部",
+                        fontSize = 13.sp,
+                        color = Accent,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .bouncyClick(onClick = { ShareHelper.shareAll(context, pickups) })
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                }
+            }
             when {
                 pickups.isEmpty() && !granted -> IosCard {
                     IosRow(
@@ -315,8 +367,8 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
                         titleColor = Accent,
                         trailing = { IosChevron() },
                         onClick = {
+                            // 只跳转系统设置，不臆测授权结果；返回前台时由 ON_RESUME 读取真实状态
                             NotificationHelper.openSettings(context)
-                            granted = true
                         }
                     )
                 }
@@ -324,18 +376,8 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
                 pickups.isEmpty() -> Unit
 
                 else -> {
-                    // 两级智能分类：区域类型（室外快递柜 / 室内货架区）→ 具体位置（5号柜 / 009货架）
-                    val onDone: (Pickup) -> Unit = { item ->
-                        val log = PickupStore.archive(item)
-                        PickupStore.remove(item.id)
-                        scope.launch {
-                            val result = snackbar.showSnackbar("已取件，已记入日志", "撤销")
-                            if (result == SnackbarResult.ActionPerformed) {
-                                PickupStore.restore(item)
-                                if (log != null) PickupStore.removeLog(log.id)
-                            }
-                        }
-                    }
+                    // 点击对勾 → 弹确认框；真正归档在确认后执行（见 completePickup）
+                    val onDone: (Pickup) -> Unit = { item -> pendingDone = item }
                     // 三级智能分类：区域 → 柜组/货架 → 柜号/层位，全部自然排序（2<10）
                     val byArea = pickups.groupBy { it.areaKey }
                     val areas = byArea.keys.sortedWith(
@@ -379,10 +421,11 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
                                     items.forEachIndexed { index, item ->
                                         // 关键：用 id 作为 key，避免左滑删除后位置复用导致滑动状态残留
                                         key(item.id) {
-                                            DismissiblePickupRow(
+                                            PickupRow(
                                                 item = item,
                                                 onDone = { onDone(item) },
-                                                onCopy = onCopyCode
+                                                onCopy = onCopyCode,
+                                                onShare = { onShare(item) }
                                             )
                                         }
                                         if (index < items.lastIndex) IosDivider()
@@ -419,14 +462,69 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
     if (showScanDays) ScanDaysDialog(
         onDismiss = { showScanDays = false },
         onScan = { runScan(it) },
-        onPickDate = { showScanDays = false; showScanDate = true },
-        onManageLibrary = { showScanDays = false; onSmsLibrary() }
+        onPickDate = { showScanDays = false; showScanDate = true }
     )
     if (showScanDate) ScanDateDialog(
         onDismiss = { showScanDate = false },
         onConfirm = { beforeMillis, label -> runScanBefore(beforeMillis, label) }
     )
     if (scanning) ScanningDialog()
+
+    // 取件完成确认：iOS 风格居中卡片，避免误触对勾直接归档
+    pendingDone?.let { item ->
+        Dialog(onDismissRequest = { pendingDone = null }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "确认已完成取件？",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "取件码 ${item.code}",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = Accent
+                )
+                val loc = listOfNotNull(item.area, item.spot, item.slot)
+                    .filter { it.isNotBlank() && it != "其他" }
+                    .distinct()
+                    .joinToString(" · ")
+                if (loc.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(loc, fontSize = 13.sp, color = Subtle)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "确认后将记入取件日志，可从底部提示撤销。",
+                    fontSize = 13.sp,
+                    color = Subtle,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    BouncyTextButton(onClick = { pendingDone = null }) {
+                        Text("取消", fontSize = 16.sp, color = Subtle)
+                    }
+                    BouncyTextButton(onClick = {
+                        completePickup(item)
+                        pendingDone = null
+                    }) {
+                        Text("确认取件", fontSize = 16.sp, color = Accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** 扫描范围选择：iOS 风格 action sheet 卡片 */
@@ -435,8 +533,7 @@ fun HomeScreen(onSettings: () -> Unit, onSmsLibrary: () -> Unit) {
 private fun ScanDaysDialog(
     onDismiss: () -> Unit,
     onScan: (Int) -> Unit,
-    onPickDate: () -> Unit,
-    onManageLibrary: () -> Unit
+    onPickDate: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -468,13 +565,6 @@ private fun ScanDaysDialog(
                 minHeight = 52.dp
             )
             IosDivider(startPadding = 0.dp)
-            IosRow(
-                title = "管理短信库",
-                titleColor = Accent,
-                onClick = onManageLibrary,
-                minHeight = 52.dp
-            )
-            IosDivider(startPadding = 0.dp)
             IosRow(title = "取消", onClick = onDismiss, minHeight = 52.dp)
         }
     }
@@ -503,10 +593,10 @@ private fun ScanDateDialog(onDismiss: () -> Unit, onConfirm: (Long, String) -> U
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.End
             ) {
-                TextButton(onClick = onDismiss) { Text("取消", color = Subtle) }
+                BouncyTextButton(onClick = onDismiss) { Text("取消", color = Subtle) }
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = {
-                    val selected = state.selectedDateMillis ?: return@TextButton
+                BouncyTextButton(onClick = {
+                    val selected = state.selectedDateMillis ?: return@BouncyTextButton
                     // DatePicker 返回的是 UTC 当日 00:00，按本地时区解析出年月日
                     val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
                         timeInMillis = selected
@@ -649,50 +739,15 @@ private fun PlatformDot(platform: Platform) {
     Box(Modifier.size(10.dp).clip(CircleShape).background(platformColor(platform)))
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DismissiblePickupRow(item: Pickup, onDone: () -> Unit, onCopy: (String) -> Unit) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { it != SwipeToDismissBoxValue.Settled },
-        positionalThreshold = { total -> total * 0.35f }
-    )
-
-    LaunchedEffect(dismissState.currentValue) {
-        if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) onDone()
-    }
-
-    SwipeToDismissBox(
-        state = dismissState,
-        backgroundContent = {
-            val fraction = if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
-                dismissState.progress
-            } else 0f
-            Row(
-                Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(IosGreen.copy(alpha = 0.15f + 0.5f * fraction)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End
-            ) {
-                Icon(
-                    Icons.Outlined.Check,
-                    contentDescription = "完成",
-                    tint = IosGreen,
-                    modifier = Modifier.padding(horizontal = 24.dp)
-                )
-            }
-        },
-        enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = true
-    ) {
-        PickupRow(item, onDone, onCopy)
-    }
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PickupRow(item: Pickup, onDone: () -> Unit, onCopy: (String) -> Unit) {
+private fun PickupRow(
+    item: Pickup,
+    onDone: () -> Unit,
+    onCopy: (String) -> Unit,
+    onShare: () -> Unit
+) {
     // 快递公司默认显示在取件码后面；识别到的快递单号暂不展示
     Row(
         Modifier
@@ -737,6 +792,21 @@ private fun PickupRow(item: Pickup, onDone: () -> Unit, onCopy: (String) -> Unit
                 )
             }
         }
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .bouncyClick(onClick = onShare),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Outlined.Share,
+                contentDescription = "分享取件码",
+                tint = Accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(4.dp))
         Box(
             Modifier
                 .size(36.dp)
@@ -810,9 +880,9 @@ private fun ImportSmsDialog(
             )
             Spacer(Modifier.height(20.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("取消", color = Subtle) }
+                BouncyTextButton(onClick = onDismiss) { Text("取消", color = Subtle) }
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = {
+                BouncyTextButton(onClick = {
                     val blocks = text
                         .split(Regex("\\n\\s*\\n"))
                         .map { it.trim() }

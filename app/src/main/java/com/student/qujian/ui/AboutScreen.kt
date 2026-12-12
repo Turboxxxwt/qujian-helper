@@ -1,5 +1,6 @@
 package com.student.qujian.ui
 
+import com.student.qujian.ui.BouncyIconButton
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -75,7 +76,7 @@ fun AboutScreen(onBack: () -> Unit, onLegal: (LegalDoc) -> Unit) {
                     .padding(top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                BouncyIconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "返回",
