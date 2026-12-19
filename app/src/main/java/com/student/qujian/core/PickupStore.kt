@@ -3,6 +3,7 @@ package com.student.qujian.core
 import android.content.Context
 import android.content.SharedPreferences
 import com.student.qujian.model.CustomRule
+import com.student.qujian.model.ImportSource
 import com.student.qujian.model.Pickup
 import com.student.qujian.model.PickupLog
 import com.student.qujian.model.Platform
@@ -54,7 +55,14 @@ object PickupStore {
 
         prefs.getString("pickups", null)?.let { raw ->
             runCatching {
-                _pickups.value = json.decodeFromString<List<Pickup>>(raw)
+                val loaded = json.decodeFromString<List<Pickup>>(raw)
+                // 一次性清理历史遗留的重复记录：旧版按「码+平台」去重，
+                // 同一取件码曾因来源平台不同被存成多条。折叠后回写，避免再次出现。
+                val collapsed = PickupDedup.collapse(loaded)
+                _pickups.value = collapsed
+                if (collapsed.size != loaded.size) {
+                    prefs.edit().putString("pickups", json.encodeToString(collapsed)).apply()
+                }
             }
         }
         prefs.getString("pickup_logs", null)?.let { raw ->
@@ -135,17 +143,16 @@ object PickupStore {
     }
 
     /**
-     * 新增一条取件码。5 分钟内同平台同码视为重复，避免通知更新导致刷屏。
+     * 新增一条取件码。5 分钟内同码视为重复（不再区分平台），避免同一条短信
+     * 被通知与短信双通道、或不同来源平台重复入库。
+     * 命中重复时把更完整的信息合并进已有记录，防止残缺记录永久占位。
      */
-    fun add(result: CodeParser.Result, rawText: String): Boolean {
+    fun add(
+        result: CodeParser.Result,
+        rawText: String,
+        source: ImportSource = ImportSource.UNKNOWN
+    ): Boolean {
         val now = System.currentTimeMillis()
-        val duplicate = _pickups.value.any { existing ->
-            existing.code == result.code &&
-                existing.platform == (result.platform ?: Platform.OTHER) &&
-                now - existing.timestamp < 5 * 60 * 1000L
-        }
-        if (duplicate) return false
-
         val item = Pickup(
             id = UUID.randomUUID().toString(),
             code = result.code,
@@ -160,8 +167,19 @@ object PickupStore {
             isIdentityCode = result.isIdentityCode,
             wasPickedBefore = hasPickedBefore(result.code),
             expressCompany = result.expressCompany,
-            trackingNumber = result.trackingNumber
+            trackingNumber = result.trackingNumber,
+            source = source
         )
+        val duplicate = _pickups.value.firstOrNull { existing ->
+            PickupDedup.isDuplicate(existing, item.code, now)
+        }
+        if (duplicate != null) {
+            // 同码不同来源：保留原有记录，合并更完整的位置/快递公司/单号信息
+            val merged = PickupDedup.merge(duplicate, item)
+            _pickups.value = _pickups.value.map { if (it.id == duplicate.id) merged else it }
+            persist()
+            return false
+        }
         _pickups.value = listOf(item) + _pickups.value
         persist()
         return true
@@ -192,7 +210,9 @@ object PickupStore {
             pickedAt = System.currentTimeMillis(),
             receivedAt = item.timestamp,
             expressCompany = item.expressCompany,
-            trackingNumber = item.trackingNumber
+            trackingNumber = item.trackingNumber,
+            note = item.note,
+            source = item.source
         )
         _logs.value = listOf(log) + _logs.value
         persistLogs()
@@ -224,7 +244,8 @@ object PickupStore {
             station = station?.trim()?.takeIf { it.isNotEmpty() },
             rawText = "手动添加",
             timestamp = System.currentTimeMillis(),
-            isIdentityCode = identity
+            isIdentityCode = identity,
+            source = ImportSource.MANUAL
         )
         _pickups.value = listOf(item) + _pickups.value
         persist()
@@ -245,6 +266,20 @@ object PickupStore {
     fun markRead(id: String) {
         _pickups.value = _pickups.value.map { if (it.id == id) it.copy(isRead = true) else it }
         persist()
+    }
+
+    /** 设置/清空某条取件码的备注（空串表示清空） */
+    fun updateNote(id: String, note: String) {
+        val value = note.trim()
+        _pickups.value = _pickups.value.map { if (it.id == id) it.copy(note = value) else it }
+        persist()
+    }
+
+    /** 设置/清空某条日志的备注（空串表示清空） */
+    fun updateLogNote(id: String, note: String) {
+        val value = note.trim()
+        _logs.value = _logs.value.map { if (it.id == id) it.copy(note = value) else it }
+        persistLogs()
     }
 
     fun clear() {

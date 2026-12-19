@@ -194,9 +194,18 @@ class CodeParserTest {
     }
 
     @Test
-    fun `无快递公司关键词时为空`() {
+    fun `未标明快递公司时统一显示为其他`() {
+        // 近邻宝/菜鸟/丰巢是取件点而非快递公司，未识别到真实快递公司时统一标「其他」
+        val r = CodeParser.parse("【近邻宝】您的包裹已到达，取件码 417689")
+        assertEquals("其他", r?.expressCompany)
+    }
+
+    @Test
+    fun `取件点名称不被误当成快递公司`() {
         val r = CodeParser.parse("【菜鸟驿站】您的包裹已到达，取件码 417689")
-        assertEquals("菜鸟", r?.expressCompany)
+        assertEquals("其他", r?.expressCompany)
+        val r2 = CodeParser.parse("【丰巢】取件码 556677")
+        assertEquals("其他", r2?.expressCompany)
     }
 
     @Test
@@ -301,6 +310,65 @@ class CodeParserTest {
         assertEquals("3号柜", results[0].spot)
         assertEquals("D23", results[0].slot)
         assertEquals("邮政", results[0].expressCompany)
+    }
+
+    // ===== 字母货架区取件码混淆纠正回归测试（G2-12-24 被误改成 62-12-24）=====
+
+    @Test
+    fun `字母货架区码G2-12-24不被误改成数字6`() {
+        // 圆通截图：取件码 G2-12-24，位于「字母货架区」，首字母 G 是有意义的区号
+        val text = """
+            圆通快递 YTO100811956408
+            待取件 昨天 17:14
+            航院近邻宝6号快递柜字母货架区
+            取件码：G2-12-24
+            复制
+        """.trimIndent()
+        val r = CodeParser.parse(text)
+        assertEquals("G2-12-24", r?.code)
+        assertEquals("圆通", r?.expressCompany)
+    }
+
+    @Test
+    fun `字母货架区码parseAll不被误改`() {
+        val text = """
+            取件码：G2-12-24
+            航院近邻宝6号快递柜字母货架区
+        """.trimIndent()
+        val results = CodeParser.parseAll(text)
+        assertEquals(1, results.size)
+        assertEquals("G2-12-24", results[0].code)
+    }
+
+    @Test
+    fun `字母区号C4-12-18保持字母不被误改`() {
+        val r = CodeParser.parse("【近邻宝】取件码 C4-12-18")
+        assertEquals("C4-12-18", r?.code)
+    }
+
+    @Test
+    fun `纯数字码中误认的G仍纠正为6`() {
+        // 保护原有能力：OCR 把纯数字码 21637960 中的 6 认成 G 时仍要纠正
+        val r = CodeParser.parse("【快递】取件码 21G37960")
+        assertEquals("21637960", r?.code)
+    }
+
+    @Test
+    fun `近邻宝6516短信只解析出一条完整取件码`() {
+        // 用户实测短信：凭「6516-0171」到航院近邻宝【6号柜】U20取件
+        // 解析器必须只产出一条 65160171，且带完整三级定位与近邻宝平台
+        val text = "【近邻宝】凭「6516-0171」到航院近邻宝【6号柜】U20取件"
+        val r = CodeParser.parse(text)
+        assertEquals("65160171", r?.code)
+        assertEquals("室外快递柜", r?.area)
+        assertEquals("6号柜", r?.spot)
+        assertEquals("U20", r?.slot)
+        assertEquals(Platform.JINLINBAO, r?.platform)
+        assertEquals("其他", r?.expressCompany)
+
+        val all = CodeParser.parseAll(text)
+        assertEquals(1, all.size)
+        assertEquals("65160171", all[0].code)
     }
 
     @Test

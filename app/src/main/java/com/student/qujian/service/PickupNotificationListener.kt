@@ -5,7 +5,8 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.student.qujian.core.CodeParser
-import com.student.qujian.core.PickupStore
+import com.student.qujian.core.PendingImportStore
+import com.student.qujian.model.ImportSource
 
 /**
  * 通知监听服务：系统把每一条通知推送过来，我们只做一件事——
@@ -43,8 +44,9 @@ class PickupNotificationListener : NotificationListenerService() {
         val content = parts.filter { it.isNotBlank() }.joinToString(" ")
 
         val result = CodeParser.parse(content, notification.packageName) ?: return
-        val added = PickupStore.add(result, content)
-        Log.i(TAG, "识别到取件码: ${result.code} (${result.platform?.label}), 新增=$added")
+        // 后台识别不直接入库，先暂存待确认，进 App 后由用户勾选导入
+        val queued = PendingImportStore.enqueue(result, content, ImportSource.NOTIFICATION)
+        Log.i(TAG, "识别到取件码: ${result.code} (${result.platform?.label}), 待确认=$queued")
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

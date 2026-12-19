@@ -223,8 +223,17 @@ object CodeParser {
             val shelf = threePart.groupValues[1].padStart(3, '0')
             return "$shelf-${threePart.groupValues[2]}-${threePart.groupValues[3]}"
         }
-        // 混淆字符纠正：码里含数字，且非数字字符仅为易混淆字母时，替换为对应数字。
-        // 例：2143796O → 21437960、l2345678 → 12345678；纯字母码 A1234 不受影响。
+        // 混淆字符纠正：仅针对「本应全是数字」的码，把被 OCR 误认成字母的字符换回数字。
+        // 例：2143796O → 21437960、21G37960 → 21637960、l2345678 → 12345678。
+        //
+        // 关键约束（v5.1 修复）：字母货架区/柜区码的首字母是有意义的区号，不是误认的数字。
+        // 例如 G2-12-24（字母货架区）、C4-12-18、D23 中的 G/C/D 都是真实区号，
+        // 绝不能按 G→6 规则改成 62-12-24。识别这类码的标志：含字母区号 + 多段结构。
+        // 因此只要码里出现「字母后紧跟数字并构成区号段」，就整体跳过混淆纠正。
+        val segmentHasLetterPrefix = Regex("[A-Za-z]\\d*[-]").containsMatchIn(raw) ||
+            Regex("^[A-Za-z]\\d{1,4}$").matches(raw)
+        if (segmentHasLetterPrefix) return raw
+
         val confusable = mapOf(
             'O' to '0', 'o' to '0',
             'l' to '1', 'I' to '1', 'i' to '1',
@@ -268,42 +277,35 @@ object CodeParser {
         Regex("百世汇通|百世快递|百世") to "百世",
         Regex("德邦快递|德邦物流|德邦") to "德邦",
         Regex("EMS|中国邮政|邮政快递|邮政") to "邮政",
-        Regex("菜鸟驿站|菜鸟裹裹|菜鸟") to "菜鸟",
-        Regex("丰巢") to "丰巢",
-        Regex("近邻宝") to "近邻宝",
         Regex("天天快递|天天") to "天天",
         Regex("宅急送") to "宅急送",
         Regex("跨越速运|跨越") to "跨越",
         Regex("安能物流|安能") to "安能"
     )
 
-    /** 取件点类（非真正快递公司），仅在文本里没有真快递公司时兜底展示 */
-    private val pickupPointLabels = setOf("菜鸟", "丰巢", "近邻宝")
-
     /**
      * 从文本中提取快递公司简称。
      *
+     * 只识别文本里「明确标注」的真实快递公司（顺丰/中通/圆通/邮政等）。
+     * 「近邻宝 / 菜鸟驿站 / 丰巢」是取件点 / 驿站品牌，不是快递公司名称，
+     * 因此不再作为快递公司展示；识别不到时统一返回「其他」。
+     *
      * 快递公司几乎总出现在取件码之前，因此只在锚点（码位置）之前的文本里搜索，
      * 避免图片多码时串到下一条的快递公司；多条码各自以自身位置为锚点。
-     * 真快递公司（中通/圆通/顺丰等）优先于取件点（菜鸟/丰巢/近邻宝），同类取离码最近的一家。
      */
-    fun extractExpressCompany(text: String, anchor: Int = 0): String? {
+    fun extractExpressCompany(text: String, anchor: Int = 0): String {
         val scope = if (anchor in 0..text.length) text.substring(0, anchor) else text
-        fun nearest(onlyPickupPoints: Boolean): String? {
-            var bestLabel: String? = null
-            var bestIndex = -1
-            for ((regex, label) in expressCompanies) {
-                if ((label in pickupPointLabels) != onlyPickupPoints) continue
-                for (m in regex.findAll(scope)) {
-                    if (m.range.first > bestIndex) {
-                        bestIndex = m.range.first
-                        bestLabel = label
-                    }
+        var bestLabel: String? = null
+        var bestIndex = -1
+        for ((regex, label) in expressCompanies) {
+            for (m in regex.findAll(scope)) {
+                if (m.range.first > bestIndex) {
+                    bestIndex = m.range.first
+                    bestLabel = label
                 }
             }
-            return bestLabel
         }
-        return nearest(false) ?: nearest(true)
+        return bestLabel ?: "其他"
     }
 
     /**

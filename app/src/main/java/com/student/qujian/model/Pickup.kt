@@ -52,6 +52,19 @@ enum class Platform(val label: String) {
     }
 }
 
+/** 取件码的导入渠道（来源），与来源平台是两个不同维度 */
+@Serializable
+enum class ImportSource(val label: String) {
+    NOTIFICATION("通知读取"),
+    SMS("短信"),
+    IMAGE("图片识别"),
+    MANUAL_SMS("手动导入"),
+    CLIPBOARD("剪贴板"),
+    RECENT_IMAGE("最近图片"),
+    MANUAL("手动添加"),
+    UNKNOWN("未知")
+}
+
 /** 一条取件记录 */
 @Serializable
 data class Pickup(
@@ -69,7 +82,9 @@ data class Pickup(
     val isRead: Boolean = false,
     val wasPickedBefore: Boolean = false, // 日志中已存在相同取件码（历史取过）
     val expressCompany: String? = null,   // 快递公司简称（中通/圆通/顺丰等）
-    val trackingNumber: String? = null    // 快递单号（物流运单号）
+    val trackingNumber: String? = null,   // 快递单号（物流运单号）
+    val note: String = "",                // 用户自定义备注（随归档带入日志）
+    val source: ImportSource = ImportSource.UNKNOWN // 导入渠道
 ) {
     /** 区域分组键 */
     val areaKey: String get() = area ?: "其他"
@@ -95,10 +110,19 @@ data class PickupLog(
     val pickedAt: Long,      // 完成取件的时间
     val receivedAt: Long = 0, // 取件码最初收到/生成的时间
     val expressCompany: String? = null, // 快递公司简称
-    val trackingNumber: String? = null  // 快递单号
+    val trackingNumber: String? = null,  // 快递单号
+    val note: String = "",               // 用户自定义备注（从取件码归档时带入）
+    val source: ImportSource = ImportSource.UNKNOWN // 导入渠道
 ) {
     val timeLabel: String get() = pickedAt.toTimeLabel()
 }
+
+/**
+ * 用于展示的快递公司：为空或「其他」（识别不到）时返回 null，界面直接不显示。
+ * 数据层仍保留原始值以维持去重/合并的哨兵语义，仅在展示时统一过滤。
+ */
+fun String?.displayExpressCompany(): String? =
+    this?.trim()?.takeIf { it.isNotEmpty() && it != "其他" }
 
 /** 区域排序：室外柜 → 室内货架 → 其他 */
 val AREA_ORDER = listOf("室外快递柜", "室内货架区", "其他")

@@ -8,7 +8,7 @@
 
 | 项目 | 信息 |
 |---|---|
-| 当前版本 | **v5.0**（versionCode 41） |
+| 当前版本 | **v6.9**（versionCode 53） |
 | 包名 | `com.student.qujian` |
 | 系统要求 | Android 8.0（API 26）及以上 |
 | 技术栈 | Kotlin · Jetpack Compose · Material 3 |
@@ -18,11 +18,10 @@
 
 ## 下载安装
 
-前往 [Releases 页面](https://github.com/Turboxxxwt/qujian-helper/releases) 下载最新版 APK 直接安装：
+- **本地开发包内**：`releases/取件助手-v6.9.apk`（最新，可直接覆盖安装）。
+- **GitHub Releases**：https://github.com/Turboxxxwt/qujian-helper/releases （公开版最新为 v6.9）。
 
-- **[Qujian-v5.0.apk](https://github.com/Turboxxxwt/qujian-helper/releases/download/v5.0/Qujian-v5.0.apk)**（Android 8.0+）
-
-每次发版都会在 Releases 提供对应 APK，可覆盖安装升级（签名与历史版本一致）。源码不附带 APK，统一从 Release 下载。
+每次发版都会提供对应 APK，可覆盖安装升级（签名与历史版本一致）。
 
 ---
 
@@ -101,6 +100,10 @@
 
 设置中的功能介绍做成「一本书」：先有目录，点击章节跳转，逐章详解身份码、自动识别、手动获取、取件管理、自定义规则、后台守护、桌面小组件、外观与隐私等全部功能，支持上一章/下一章翻阅。
 
+### 13. 进入 App 智能导入
+
+每次进入 App（从后台回到前台）自动读取**剪贴板内容**与**本机最近一张图片**，本地识别其中的取件码后弹窗提示，可逐条勾选导入或整体忽略。已在待取列表中的码不会重复提醒，同一批内容只提示一次；图片权限仅首次申请一次，拒绝后仍可使用剪贴板识别。识别全程在本机完成，剪贴板与图片内容不联网、不上传。
+
 ---
 
 ## 编译运行
@@ -130,6 +133,7 @@ app/src/main/java/com/student/qujian/
 │   ├── CustomRuleGenerator.kt             # 从失败样例自动生成识别规则
 │   ├── PickupStore.kt                     # 本地数据仓库（StateFlow + SharedPreferences）
 │   ├── ShareHelper.kt                     # 取件码分享文本构建
+│   ├── SmartImportHelper.kt               # 进入 App 智能导入（剪贴板/最近图片 + 去重指纹）
 │   ├── NotificationHelper.kt / ImageRecognizer.kt / AppLinks.kt / GuardHelper.kt / ShortcutHelper.kt
 ├── model/
 │   ├── Pickup.kt / PickupLog.kt           # 取件码与日志模型
@@ -144,9 +148,9 @@ app/src/main/java/com/student/qujian/
     ├── FeatureIntroScreen.kt / CustomRuleScreen.kt
     ├── PickupLogScreen.kt / AboutScreen.kt / LegalScreen.kt
     ├── FirstRunDialogs.kt / ReleaseNotes.kt / ReleaseNotesScreen.kt / SplashScreen.kt
-    ├── Theme.kt / Motion.kt / BouncyButtons.kt / IosComponents.kt / IosSnackbar.kt
+    ├── Theme.kt / Motion.kt / BouncyButtons.kt / IosComponents.kt / IosSnackbar.kt / SmartImportDialog.kt
 app/src/test/java/com/student/qujian/core/
-├── CodeParserTest.kt / CustomRuleTest.kt / ShareHelperTest.kt
+├── CodeParserTest.kt / CustomRuleTest.kt / ShareHelperTest.kt / SmartImportHelperTest.kt
 ```
 
 ---
@@ -159,6 +163,7 @@ app/src/test/java/com/student/qujian/core/
 - **分享过滤**：分享取件码时只含码值、位置、快递公司，不含商品、单号或原始短信。
 - **通知脱敏**：后台常驻通知只显示待取数量，不显示具体取件码。
 - **OCR 离线**：文字识别模型随包内置，图片不会离开设备。
+- **智能导入脱敏**：剪贴板与最近图片仅在本机识别，不保存原文/图片，只保存去重指纹；同一批内容只提示一次。
 - **开源透明**：核心解析逻辑（`CodeParser.kt`）开源可审。
 
 ---
@@ -183,9 +188,49 @@ A：开启「后台识别保持」后，退出只关闭界面，后台守护继�
 **Q：取件码会被上传吗？**
 A：不会。App 没有网络权限，所有数据只存本机。
 
+**Q：每次进 App 弹「发现取件码」是怎么回事？**
+A：这是 v6.0 智能导入：自动检查剪贴板和最近一张图片，识别到取件码才提示，可勾选导入或忽略。同一批内容只提示一次；不想用图片识别可在系统权限里关闭图片读取，剪贴板识别仍可用。
+
 ---
 
 ## 更新日志
+
+### v6.9（versionCode 53）
+- 取件日志来源只显示导入渠道（短信/图片识别/通知读取/剪贴板/最近图片/手动导入等），不再附带来源平台。
+
+### v6.8（versionCode 52）
+- 后台识别（通知/短信）的取件码改为先暂存，进入 App 后弹窗逐条核对勾选导入或全部忽略，防止误识别；用户主动扫描/图片/手动导入保持原样。
+
+### v6.7（versionCode 51）
+- 未识别到快递公司时不再显示「其他」，取件列表/日志/分享/桌面组件统一留空。
+
+### v6.6（versionCode 50）
+- 取件日志的来源改为显示导入渠道：短信、图片识别、通知读取、剪贴板、最近图片、手动导入等，并标注来源平台；新导入的取件码自动记录渠道。
+
+### v6.5（versionCode 49）
+- 移除取件日志中的来源色圆点，来源统一由「来源：XX」文字呈现，列表更简洁。
+
+### v6.4（versionCode 48）
+- 取件日志新增来源平台文字：每条记录直接显示来源（拼多多/近邻宝等），不再只靠圆点颜色判断。
+
+### v6.3（versionCode 47）
+- 新增取件码备注：待取列表与取件日志中每条取件码都可添加/编辑/清空自定义备注，仅存本机；取件完成后随记录带入日志，重复识别不会覆盖已写备注。
+
+### v6.2（versionCode 46）
+- 移除取件码列表项前的来源平台品牌色圆点，界面更简洁统一；来源信息仍在数据中，不影响识别与去重。
+
+### v6.1（versionCode 45）
+- 修复同一取件码出现两条：去重只看取件码，不再因来源平台不同重复入库；重复导入时合并更完整的定位信息，升级自动折叠历史重复记录。
+
+### v6.0（versionCode 44）
+- 新增智能导入：进入 App 自动读取剪贴板与最近一张图片，本地识别取件码后弹窗选择导入，同批内容只提示一次。
+
+### v5.2（versionCode 43）
+- 精确识别快递公司：未明确标注时统一显示「其他」，取件点不再误标为快递公司。
+- 优化取件完成提示：缩短停留时间并加成功对勾图标。
+
+### v5.1（versionCode 42）
+- 修复字母货架区取件码（如 G2-12-24）首字母 G 被误判为数字 6。
 
 ### v5.0（versionCode 41）
 - 动效全面升级：全 App 按钮统一接入弹性缩放 + 轻触觉反馈；页面进出改为物理弹簧转场，加入轻微缩放淡入层次。

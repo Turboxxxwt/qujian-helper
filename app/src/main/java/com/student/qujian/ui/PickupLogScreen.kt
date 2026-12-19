@@ -15,11 +15,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -53,7 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.student.qujian.core.PickupStore
 import com.student.qujian.model.PickupLog
-import com.student.qujian.model.Platform
+import com.student.qujian.model.displayExpressCompany
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -67,6 +64,7 @@ fun PickupLogScreen(onBack: () -> Unit) {
     val logs by PickupStore.logs.collectAsState()
     val groups = remember(logs) { groupByDate(logs) }
     var pendingDelete by remember { mutableStateOf<PickupLog?>(null) }
+    var noteEditing by remember { mutableStateOf<PickupLog?>(null) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -118,7 +116,11 @@ fun PickupLogScreen(onBack: () -> Unit) {
                     IosSectionHeader("${group.label} · ${group.items.size} 件")
                     IosCard {
                         group.items.forEachIndexed { index, log ->
-                            LogRow(log, onLongClick = { pendingDelete = log })
+                            LogRow(
+                                log,
+                                onLongClick = { pendingDelete = log },
+                                onEditNote = { noteEditing = log }
+                            )
                             if (index < group.items.lastIndex) IosDivider()
                         }
                     }
@@ -141,6 +143,19 @@ fun PickupLogScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(40.dp))
         }
+    }
+
+    // 备注编辑弹窗
+    noteEditing?.let { log ->
+        NoteEditDialog(
+            code = log.code,
+            initialNote = log.note,
+            onDismiss = { noteEditing = null },
+            onSave = { text ->
+                PickupStore.updateLogNote(log.id, text)
+                noteEditing = null
+            }
+        )
     }
 
     // 长按日志后的删除确认：iOS 风格居中卡片，避免误删
@@ -186,7 +201,7 @@ fun PickupLogScreen(onBack: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LogRow(log: PickupLog, onLongClick: () -> Unit) {
+private fun LogRow(log: PickupLog, onLongClick: () -> Unit, onEditNote: () -> Unit) {
     // 快递公司默认显示在取件码后面；识别到的快递单号暂不展示
     Row(
         Modifier
@@ -196,18 +211,11 @@ private fun LogRow(log: PickupLog, onLongClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(logPlatformColor(log.platform))
-        )
-        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 buildAnnotatedString {
                     append(log.code)
-                    log.expressCompany?.takeIf { it.isNotBlank() }?.let { company ->
+                    log.expressCompany.displayExpressCompany()?.let { company ->
                         withStyle(SpanStyle(fontSize = 12.sp, color = Subtle, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)) {
                             append("  $company")
                         }
@@ -220,6 +228,15 @@ private fun LogRow(log: PickupLog, onLongClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            // 只展示导入渠道：短信/图片识别/通知/剪贴板等，不再附带来源平台
+            val sourceText = "来源：${log.source.label}"
+            Text(
+                text = sourceText,
+                fontSize = 12.sp,
+                color = Subtle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             val location = listOfNotNull(
                 log.station,
                 log.area?.takeIf { it != "其他" },
@@ -229,25 +246,21 @@ private fun LogRow(log: PickupLog, onLongClick: () -> Unit) {
             if (location.isNotEmpty()) {
                 Text(location, fontSize = 13.sp, color = Subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            Text(
+                text = log.note.takeIf { it.isNotBlank() }?.let { "备注：$it" } ?: "＋ 添加备注",
+                fontSize = 12.sp,
+                color = if (log.note.isNotBlank()) Subtle else Accent.copy(alpha = 0.75f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .bouncyClick(onClick = onEditNote)
+                    .padding(vertical = 2.dp)
+            )
         }
         Spacer(Modifier.width(10.dp))
         Text(logTime(log.pickedAt), fontSize = 13.sp, color = Subtle)
     }
-}
-
-private fun logPlatformColor(platform: Platform): Color = when (platform) {
-    Platform.PINDUODUO -> Color(0xFFE02E24)
-    Platform.TAOBAO -> Color(0xFFFF5000)
-    Platform.JD -> Color(0xFFE1251B)
-    Platform.CAINIAO -> Color(0xFF1E9E55)
-    Platform.FENGCHAO -> Color(0xFF2B7FFF)
-    Platform.JINLINBAO -> Color(0xFF009944)
-    Platform.YUNDA -> Color(0xFFE60012)
-    Platform.ZHONGTONG -> Color(0xFF005BAC)
-    Platform.YUANTONG -> Color(0xFF0066B3)
-    Platform.SHENTONG -> Color(0xFF00843D)
-    Platform.SHUNFENG -> Color(0xFF1A1A1A)
-    Platform.OTHER -> Subtle
 }
 
 private data class DateGroup(val label: String, val items: List<PickupLog>)

@@ -9,7 +9,9 @@ import android.os.Looper
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
 import com.student.qujian.core.CodeParser
+import com.student.qujian.core.PendingImportStore
 import com.student.qujian.core.PickupStore
+import com.student.qujian.model.ImportSource
 
 /**
  * 短信监听兜底：通过 ContentObserver 监听系统短信数据库变化。
@@ -56,7 +58,9 @@ object SmsMonitor {
             PackageManager.PERMISSION_GRANTED
 
     private fun existingCodes(): MutableSet<String> =
-        (PickupStore.pickups.value.map { it.code } + PickupStore.logs.value.map { it.code }).toMutableSet()
+        (PickupStore.pickups.value.map { it.code } +
+            PickupStore.logs.value.map { it.code } +
+            PendingImportStore.pending.value.map { it.code }).toMutableSet()
 
     /**
      * 主动读取最近 N 天的短信并解析取件码。
@@ -129,7 +133,7 @@ object SmsMonitor {
                 val body = if (bodyIdx >= 0) c.getString(bodyIdx).orEmpty() else continue
                 val result = CodeParser.parse(body) ?: continue
                 if (result.code in codes) continue
-                if (PickupStore.add(result, body)) {
+                if (PickupStore.add(result, body, ImportSource.SMS)) {
                     added++
                     codes.add(result.code)
                 }
@@ -162,7 +166,8 @@ object SmsMonitor {
                 if (date > lastSmsTime) lastSmsTime = date
                 val body = if (bodyIdx >= 0) c.getString(bodyIdx).orEmpty() else continue
                 val result = CodeParser.parse(body) ?: continue
-                PickupStore.add(result, body)
+                // 后台识别不直接入库，先暂存待确认，进 App 后由用户勾选导入
+                PendingImportStore.enqueue(result, body, ImportSource.SMS)
             }
         }
     }

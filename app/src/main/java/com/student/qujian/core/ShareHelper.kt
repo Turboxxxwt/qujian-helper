@@ -3,6 +3,7 @@ package com.student.qujian.core
 import android.content.Context
 import android.content.Intent
 import com.student.qujian.model.Pickup
+import com.student.qujian.model.displayExpressCompany
 
 /**
  * 取件码分享：把取件码与必要位置信息生成纯文本，交给系统分享面板发送给好友。
@@ -32,7 +33,7 @@ object ShareHelper {
                 .distinct()
                 .joinToString(" · ")
             if (location.isNotBlank()) sb.append("位置：$location\n")
-            p.expressCompany?.takeIf { it.isNotBlank() }?.let {
+            p.expressCompany.displayExpressCompany()?.let {
                 sb.append("快递：$it\n")
             }
         }

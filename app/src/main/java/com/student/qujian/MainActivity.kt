@@ -12,13 +12,18 @@ import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.student.qujian.core.AppLinks
+import com.student.qujian.core.PendingImportStore
 import com.student.qujian.core.PickupStore
 import com.student.qujian.core.ShortcutHelper
+import com.student.qujian.core.SmartImportHelper
+import com.student.qujian.model.ImportSource
 import com.student.qujian.service.GuardService
 import com.student.qujian.service.PickupWidgetProvider
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.tween
@@ -45,8 +50,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,7 +62,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -68,17 +79,21 @@ import com.student.qujian.ui.FeatureIntroScreen
 import com.student.qujian.ui.HomeScreen
 import com.student.qujian.ui.LegalDoc
 import com.student.qujian.ui.LegalScreen
+import com.student.qujian.ui.PendingImportDialog
 import com.student.qujian.ui.PickupLogScreen
 import com.student.qujian.ui.QujianTheme
 import com.student.qujian.ui.ReleaseNote
 import com.student.qujian.ui.ReleaseNotes
 import com.student.qujian.ui.ReleaseNotesScreen
 import com.student.qujian.ui.SettingsScreen
+import com.student.qujian.ui.SmartImportDialog
 import com.student.qujian.ui.SourceSettingsScreen
 import com.student.qujian.ui.UpdateAnnouncementDialog
 import com.student.qujian.ui.SplashScreen
 import com.student.qujian.ui.Motion
 import com.student.qujian.ui.rememberReduceMotion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -193,6 +208,51 @@ private fun AppContent() {
     var pendingUpdate by remember { mutableStateOf<ReleaseNote?>(null) }
     // 首次启动强制同意《用户使用协议》，未同意前 App 不可用
     var agreementAccepted by remember { mutableStateOf(PickupStore.agreementAccepted()) }
+
+    // 后台识别（通知/短信）暂存的待确认取件码
+    val pendingPickups by PendingImportStore.pending.collectAsState()
+
+    // ===== 进入 App 智能导入：剪贴板 + 最近一张图片，识别到取件码时让用户确认 =====
+    var smartCandidates by remember { mutableStateOf<List<SmartImportHelper.Candidate>>(emptyList()) }
+    // 每次回到前台自增，作为「进入 App」的检查触发信号
+    var resumeTick by remember { mutableIntStateOf(0) }
+    // 图片权限申请结果回调后自增，避免回调持有过期的状态
+    var permissionTick by remember { mutableIntStateOf(0) }
+    // 图片权限只主动询问一次；用户拒绝后只用剪贴板，不再反复弹权限框
+    var imagePermissionAsked by remember { mutableStateOf(false) }
+    // 已检查过的触发标识，防止重组/配置变化导致重复识别
+    var lastSmartInspectKey by remember { mutableStateOf("") }
+
+    val requestImagePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permissionTick++ }
+
+    val smartLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(smartLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        smartLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { smartLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 等开屏、协议、更新公告都处理完再检查，避免多个弹窗叠加；
+    // 无图片权限时先申请一次，回调后再继续（拒绝则退化为只读剪贴板）。
+    LaunchedEffect(resumeTick, permissionTick, showSplash, agreementAccepted, pendingUpdate) {
+        if (showSplash || !agreementAccepted || pendingUpdate != null) return@LaunchedEffect
+        val key = "$resumeTick-$permissionTick"
+        if (lastSmartInspectKey == key) return@LaunchedEffect
+        if (!SmartImportHelper.hasImagePermission(context) && !imagePermissionAsked) {
+            imagePermissionAsked = true
+            requestImagePermission.launch(SmartImportHelper.imagePermission())
+            return@LaunchedEffect
+        }
+        lastSmartInspectKey = key
+        val found = withContext(Dispatchers.IO) { SmartImportHelper.inspect(context) }
+        if (found.isNotEmpty() && !SmartImportHelper.isSeen(context, SmartImportHelper.fingerprint(found))) {
+            smartCandidates = found
+        }
+    }
 
     // 开屏结束后判断：版本升级后首次进入弹更新公告（每个版本只弹一次）
     LaunchedEffect(showSplash) {
@@ -309,6 +369,45 @@ private fun AppContent() {
             }
         }
 
+        // 智能导入确认：与协议/公告互斥，同一批内容处理过后不再提示
+        if (agreementAccepted && pendingUpdate == null && smartCandidates.isNotEmpty()) {
+            val candidates = smartCandidates
+            val fp = SmartImportHelper.fingerprint(candidates)
+            SmartImportDialog(
+                candidates = candidates,
+                onDismiss = {
+                    SmartImportHelper.markSeen(context, fp)
+                    smartCandidates = emptyList()
+                },
+                onImport = { chosen ->
+                    var added = 0
+                    chosen.forEach { c ->
+                        val src = when (c.source) {
+                            SmartImportHelper.Source.CLIPBOARD -> ImportSource.CLIPBOARD
+                            SmartImportHelper.Source.RECENT_IMAGE -> ImportSource.RECENT_IMAGE
+                        }
+                        if (PickupStore.add(c.result, c.rawText, src)) added++
+                    }
+                    SmartImportHelper.markSeen(context, fp)
+                    smartCandidates = emptyList()
+                    Toast.makeText(context, "已导入 $added 条取件码", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+
+        // 后台待确认导入：与协议/公告/智能导入互斥，智能导入处理完后才弹
+        if (agreementAccepted && pendingUpdate == null && smartCandidates.isEmpty() &&
+            pendingPickups.isNotEmpty()
+        ) {
+            PendingImportDialog(
+                items = pendingPickups,
+                onDismiss = { PendingImportStore.dismissAll() },
+                onImport = { ids ->
+                    val added = PendingImportStore.confirm(ids)
+                    Toast.makeText(context, "已导入 $added 条取件码", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
     }
 
     // 系统返回键：
@@ -319,6 +418,11 @@ private fun AppContent() {
         // 未同意协议时按返回键视为「不同意」，直接退出，不能绕过协议进入 App
         if (!agreementAccepted) {
             exitApp()
+            return@BackHandler
+        }
+        if (smartCandidates.isNotEmpty()) {
+            SmartImportHelper.markSeen(context, SmartImportHelper.fingerprint(smartCandidates))
+            smartCandidates = emptyList()
             return@BackHandler
         }
         if (showExitConfirm) {

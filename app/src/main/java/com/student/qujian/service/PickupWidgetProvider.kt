@@ -11,6 +11,7 @@ import android.widget.RemoteViews
 import com.student.qujian.MainActivity
 import com.student.qujian.R
 import com.student.qujian.core.PickupStore
+import com.student.qujian.model.displayExpressCompany
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,7 +66,7 @@ class PickupWidgetProvider : AppWidgetProvider() {
                 val location = listOfNotNull(pickup.spot, pickup.slot)
                     .distinct()
                     .joinToString(" · ")
-                val suffix = location.ifBlank { pickup.expressCompany ?: "" }
+                val suffix = location.ifBlank { pickup.expressCompany.displayExpressCompany() ?: "" }
                 views.setTextViewText(
                     lineIds[i],
                     if (suffix.isBlank()) pickup.code else "${pickup.code} · $suffix"

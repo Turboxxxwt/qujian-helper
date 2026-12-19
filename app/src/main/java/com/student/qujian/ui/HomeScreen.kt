@@ -90,8 +90,10 @@ import com.student.qujian.core.NotificationHelper
 import com.student.qujian.core.PickupStore
 import com.student.qujian.core.ShareHelper
 import com.student.qujian.service.SmsMonitor
+import com.student.qujian.model.ImportSource
 import com.student.qujian.model.Pickup
 import com.student.qujian.model.Platform
+import com.student.qujian.model.displayExpressCompany
 import com.student.qujian.model.areaOrderKey
 import com.student.qujian.model.naturalCompare
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +114,8 @@ fun HomeScreen(onSettings: () -> Unit) {
     var scanning by remember { mutableStateOf(false) }
     // 取件完成确认：点击对勾先弹确认，确认后才归档（不再支持左滑完成）
     var pendingDone by remember { mutableStateOf<Pickup?>(null) }
+    // 备注编辑：当前正在编辑备注的取件码
+    var noteEditing by remember { mutableStateOf<Pickup?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
@@ -213,7 +217,7 @@ fun HomeScreen(onSettings: () -> Unit) {
                 if (results.isNotEmpty()) recognizedImages++
                 for (result in results) {
                     if (PickupStore.hasPickedBefore(result.code)) rePicked++
-                    if (PickupStore.add(result, result.code)) added++ else duplicated++
+                    if (PickupStore.add(result, result.code, ImportSource.IMAGE)) added++ else duplicated++
                 }
             }
             val base = when {
@@ -425,7 +429,8 @@ fun HomeScreen(onSettings: () -> Unit) {
                                                 item = item,
                                                 onDone = { onDone(item) },
                                                 onCopy = onCopyCode,
-                                                onShare = { onShare(item) }
+                                                onShare = { onShare(item) },
+                                                onEditNote = { noteEditing = item }
                                             )
                                         }
                                         if (index < items.lastIndex) IosDivider()
@@ -469,6 +474,19 @@ fun HomeScreen(onSettings: () -> Unit) {
         onConfirm = { beforeMillis, label -> runScanBefore(beforeMillis, label) }
     )
     if (scanning) ScanningDialog()
+
+    // 备注编辑弹窗
+    noteEditing?.let { item ->
+        NoteEditDialog(
+            code = item.code,
+            initialNote = item.note,
+            onDismiss = { noteEditing = null },
+            onSave = { text ->
+                PickupStore.updateNote(item.id, text)
+                noteEditing = null
+            }
+        )
+    }
 
     // 取件完成确认：iOS 风格居中卡片，避免误触对勾直接归档
     pendingDone?.let { item ->
@@ -746,7 +764,8 @@ private fun PickupRow(
     item: Pickup,
     onDone: () -> Unit,
     onCopy: (String) -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onEditNote: () -> Unit
 ) {
     // 快递公司默认显示在取件码后面；识别到的快递单号暂不展示
     Row(
@@ -757,8 +776,6 @@ private fun PickupRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PlatformDot(item.platform)
-        Spacer(Modifier.width(14.dp))
         Column(
             Modifier
                 .weight(1f)
@@ -770,7 +787,7 @@ private fun PickupRow(
             Text(
                 buildAnnotatedString {
                     append(item.code)
-                    item.expressCompany?.takeIf { it.isNotBlank() }?.let { company ->
+                    item.expressCompany.displayExpressCompany()?.let { company ->
                         withStyle(SpanStyle(fontSize = 13.sp, color = Subtle, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)) {
                             append("  $company")
                         }
@@ -791,6 +808,18 @@ private fun PickupRow(
                     fontWeight = FontWeight.Medium
                 )
             }
+            // 备注：有内容时展示，点击可编辑；无内容时显示轻量「添加备注」入口
+            Text(
+                text = item.note.takeIf { it.isNotBlank() }?.let { "备注：$it" } ?: "＋ 添加备注",
+                fontSize = 12.sp,
+                color = if (item.note.isNotBlank()) Subtle else Accent.copy(alpha = 0.75f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .bouncyClick(onClick = onEditNote)
+                    .padding(vertical = 2.dp)
+            )
         }
         Box(
             Modifier
@@ -893,7 +922,7 @@ private fun ImportSmsDialog(
                     for (block in blocks) {
                         val result = CodeParser.parse(block) ?: continue
                         if (PickupStore.hasPickedBefore(result.code)) rePicked++
-                        if (PickupStore.add(result, block)) added++ else duplicated++
+                        if (PickupStore.add(result, block, ImportSource.MANUAL_SMS)) added++ else duplicated++
                     }
                     onDismiss()
                     onImported(added, duplicated, rePicked)

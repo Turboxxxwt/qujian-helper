@@ -49,4 +49,11 @@ class ShareHelperTest {
         assertTrue(text.contains("21437960"))
         assertTrue(text.contains("004-6-6007"))
     }
+
+    @Test
+    fun `快递公司为其他时分享文本不显示快递行`() {
+        val text = ShareHelper.buildText(pickup().copy(expressCompany = "其他"))
+        assertFalse(text.contains("快递："))
+        assertFalse(text.contains("其他"))
+    }
 }
