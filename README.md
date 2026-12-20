@@ -8,7 +8,7 @@
 
 | 项目 | 信息 |
 |---|---|
-| 当前版本 | **v6.9**（versionCode 53） |
+| 当前版本 | **v7.0**（versionCode 54） |
 | 包名 | `com.student.qujian` |
 | 系统要求 | Android 8.0（API 26）及以上 |
 | 技术栈 | Kotlin · Jetpack Compose · Material 3 |
@@ -18,8 +18,8 @@
 
 ## 下载安装
 
-- **本地开发包内**：`releases/取件助手-v6.9.apk`（最新，可直接覆盖安装）。
-- **GitHub Releases**：https://github.com/Turboxxxwt/qujian-helper/releases （公开版最新为 v6.9）。
+- **本地开发包内**：`releases/取件助手-v7.0.apk`（最新，可直接覆盖安装）。
+- **GitHub Releases**：https://github.com/Turboxxxwt/qujian-helper/releases （公开版最新为 v7.0）。
 
 每次发版都会提供对应 APK，可覆盖安装升级（签名与历史版本一致）。
 
@@ -194,6 +194,9 @@ A：这是 v6.0 智能导入：自动检查剪贴板和最近一张图片，识�
 ---
 
 ## 更新日志
+
+### v7.0（versionCode 54）
+- 修复图片识别极兔快递：OCR 将「极兔速递」拆字或误认为「极免 / J&T Express」时也能识别为极兔，取件码正常解析。
 
 ### v6.9（versionCode 53）
 - 取件日志来源只显示导入渠道（短信/图片识别/通知读取/剪贴板/最近图片/手动导入等），不再附带来源平台。

@@ -389,4 +389,30 @@ class CodeParserTest {
         assertEquals("009-2-3070", r2?.code)
         assertEquals("009货架", r2?.spot)
     }
+
+    @Test
+    fun `图片识别极兔速递货架码`() {
+        val text = """
+            极兔速递 JT2228711950444 |复制
+            待取件 昨天 17:37
+            近邻宝多多驿站货架区郑航近邻宝拼夕夕室内货架区
+            营业时间：周一至周日 09:00~21:00
+            取件码：021-5-6032 |复制
+            快件已由兔兔快递员周亚17752506850送达代收点暂存
+        """.trimIndent()
+        val r = CodeParser.parse(text)
+        assertEquals("021-5-6032", r?.code)
+        assertEquals("极兔", r?.expressCompany)
+    }
+
+    @Test
+    fun `OCR极兔速递拆字与免误识别`() {
+        val text = """
+            极 免 速 递 JT2228711950444
+            取件码：021-5-6032
+        """.trimIndent()
+        val r = CodeParser.parse(text)
+        assertEquals("021-5-6032", r?.code)
+        assertEquals("极兔", r?.expressCompany)
+    }
 }

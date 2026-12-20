@@ -13,8 +13,8 @@ android {
         applicationId = "com.student.qujian"
         minSdk = 26
         targetSdk = 35
-        versionCode = 53
-        versionName = "6.9"
+        versionCode = 54
+        versionName = "7.0"
 
         // 仅保留手机主流 ARM 架构，剔除 x86 模拟器库，显著减小 OCR 引入的体积
         ndk {

@@ -196,6 +196,14 @@ object CodeParser {
         s = s.replace(Regex("快递\\s+单号"), "快递单号")
         s = s.replace(Regex("运\\s+单号"), "运单号")
         s = s.replace(Regex("取件\\s+凭证"), "取件凭证")
+        // 极兔速递 OCR 变体：中文被拆字（极 兔 速 递）、「兔」误认为「免」，
+        // 以及「J&T / J&T Express」写法统一到「极兔」，避免快递公司显示为「其他」。
+        // 先处理全称，再处理简称，避免「极兔速递」被提前截成「极兔」后丢失全称。
+        s = s.replace(Regex("极\\s*[兔免]\\s*速\\s*递"), "极兔速递")
+        s = s.replace(Regex("极\\s*[兔免]\\s*快\\s*递"), "极兔快递")
+        s = s.replace(Regex("极\\s*[兔免]"), "极兔")
+        s = s.replace(Regex("J\\s*&\\s*T\\s*Express", RegexOption.IGNORE_CASE), "极兔速递")
+        s = s.replace(Regex("J\\s*&\\s*T", RegexOption.IGNORE_CASE), "极兔速递")
         // 3) 数字之间被空格切开（含全角已转半角）：仅当空格两侧均为数字时去掉
         //    循环处理「2 143 7960」→「21437960」，不影响「12 号柜」这类文字
         repeat(3) {
@@ -273,7 +281,7 @@ object CodeParser {
         Regex("圆通速递|圆通快递|圆通") to "圆通",
         Regex("韵达快递|韵达速递|韵达") to "韵达",
         Regex("申通快递|申通速递|申通") to "申通",
-        Regex("极兔速递|极兔快递|极兔") to "极兔",
+        Regex("J&T[ -]?Express|J&T|极兔速递|极兔快递|极兔|极免速递|极免快递|极免", RegexOption.IGNORE_CASE) to "极兔",
         Regex("百世汇通|百世快递|百世") to "百世",
         Regex("德邦快递|德邦物流|德邦") to "德邦",
         Regex("EMS|中国邮政|邮政快递|邮政") to "邮政",
