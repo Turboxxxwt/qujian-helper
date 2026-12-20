@@ -14,9 +14,9 @@ object ReleaseNotes {
     /** 全部历史版本，按版本号从高到低排列 */
     val history: List<ReleaseNote> = listOf(
         ReleaseNote(
-            version = "7.0",
+            version = "1.17.0",
             date = "2026-12-20",
-            summary = "修复图片识别极兔快递：OCR 将「极兔速递」拆字或误认为「极免/J&T Express」时也能识别为极兔，取件码仍正常解析，快递公司不再显示为「其他」。"
+            summary = "版本体系调整为 1.17.x，并以此作为后续迭代基线；修复图片识别极兔快递：OCR 将「极兔速递」拆字或误识别为「极免 / J&T Express」时也能正确识别为极兔，取件码与快递公司信息更准确。"
         ),
         ReleaseNote(
             version = "6.9",
